@@ -5,6 +5,7 @@ import { AuditPage } from './pages/AuditPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DomainsPage } from './pages/DomainsPage';
 import { LoginPage } from './pages/LoginPage';
+import { ProcessesPage } from './pages/ProcessesPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { UsersPage } from './pages/UsersPage';
 import { useAuth } from './state/auth';
@@ -79,6 +80,7 @@ export default function App() {
               <Routes>
                 <Route path="/" element={<DashboardPage />} />
                 <Route path="/domains" element={<DomainsPage />} />
+                <Route path="/processes" element={<ProcessesPage />} />
                 <Route path="/audit" element={<AuditPage />} />
                 <Route
                   path="/users"

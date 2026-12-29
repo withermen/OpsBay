@@ -13,6 +13,7 @@ import type {
   Metrics,
   OkResponse,
   Overview,
+  ProcessListResponse,
   User,
   UserResponse,
 } from './types';
@@ -219,7 +220,38 @@ export const endpoints = {
 
   audit: (limit = 50, signal?: AbortSignal) =>
     request<ListResponse<AuditEvent>>(`${API_PREFIX}/audit`, { query: { limit }, signal }),
+
+  processes: (
+    params: { limit?: number; sort?: string; q?: string; state?: string } = {},
+    signal?: AbortSignal,
+  ) =>
+    request<ProcessListResponse>(`${API_PREFIX}/processes`, {
+      query: { limit: params.limit, sort: params.sort, q: params.q, state: params.state },
+      signal,
+    }),
 };
+
+/* ------------------------------------------------------------------ */
+/* WebSocket helpers                                                   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Absolute `ws(s)://` URL for a streaming endpoint. When `API_BASE` is empty
+ * the socket shares the page origin (Vite proxies `/api` in dev, the Go binary
+ * serves both in production); otherwise the host is derived from `API_BASE`.
+ */
+export function websocketUrl(path: string, query?: Query): string {
+  const base = API_BASE || window.location.origin;
+  const url = new URL(`${API_BASE}${path}`, base);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  if (query) {
+    for (const [key, value] of Object.entries(query)) {
+      if (value === undefined || value === null) continue;
+      url.searchParams.set(key, String(value));
+    }
+  }
+  return url.toString();
+}
 
 /** Human-friendly message for any thrown value. */
 export function errorMessage(err: unknown, fallback = 'Something went wrong'): string {

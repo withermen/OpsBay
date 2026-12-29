@@ -17,6 +17,7 @@ interface NavEntry {
 const NAV: NavEntry[] = [
   { to: '/', label: 'Dashboard', icon: 'dashboard', end: true },
   { to: '/domains', label: 'Domains', icon: 'domains' },
+  { to: '/processes', label: 'Processes', icon: 'processes' },
   { to: '/audit', label: 'Audit log', icon: 'audit' },
   { to: '/users', label: 'Users', icon: 'users', adminOnly: true },
   { to: '/settings', label: 'Settings', icon: 'settings' },
@@ -25,6 +26,7 @@ const NAV: NavEntry[] = [
 const TITLES: Record<string, { title: string; subtitle: string }> = {
   '/': { title: 'Dashboard', subtitle: 'Host health and live metrics' },
   '/domains': { title: 'Domains', subtitle: 'Virtual hosts, document roots and TLS' },
+  '/processes': { title: 'Processes', subtitle: 'Live process explorer for this node' },
   '/audit': { title: 'Audit log', subtitle: 'Every mutating action on this node' },
   '/users': { title: 'Users', subtitle: 'Panel accounts and roles' },
   '/settings': { title: 'Settings', subtitle: 'Session, API and appearance' },

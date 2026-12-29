@@ -1,33 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { endpoints, errorMessage } from '../api/client';
-import type { Metrics, Overview } from '../api/types';
+import type { Overview } from '../api/types';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
 import { EmptyState } from '../components/EmptyState';
 import { Icon } from '../components/Icon';
+import { LiveChart } from '../components/LiveChart';
 import { StatCard } from '../components/StatCard';
 import { formatBytes, formatPercent, formatRelative, formatUptime, ratio } from '../lib/format';
+import { useMetricsSocket } from '../lib/useMetricsSocket';
 
-const POLL_MS = 5000;
-const HISTORY_POINTS = 30;
+/** The overview payload (host, counts, recent audit) refreshes slowly. */
+const OVERVIEW_MS = 30_000;
 
 export function DashboardPage() {
   const [overview, setOverview] = useState<Overview | null>(null);
-  const [history, setHistory] = useState<Metrics[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const mounted = useRef(true);
 
+  const { connected, host: socketHost, metrics: socketMetrics, history, error: socketError } = useMetricsSocket();
+
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
-      const [ov, hist] = await Promise.all([
-        endpoints.overview(signal),
-        endpoints.metricsHistory(HISTORY_POINTS, signal).catch(() => ({ items: [], total: 0 })),
-      ]);
+      const ov = await endpoints.overview(signal);
       if (!mounted.current) return;
       setOverview(ov);
-      setHistory(hist.items ?? []);
       setError(null);
       setLastUpdated(new Date());
     } catch (err) {
@@ -39,6 +38,7 @@ export function DashboardPage() {
     }
   }, []);
 
+  /* Initial load + slow background refresh of host/counts/audit. */
   useEffect(() => {
     mounted.current = true;
     const controller = new AbortController();
@@ -46,7 +46,7 @@ export function DashboardPage() {
     void load(controller.signal);
     const timer = window.setInterval(() => {
       void load(controller.signal);
-    }, POLL_MS);
+    }, OVERVIEW_MS);
 
     return () => {
       mounted.current = false;
@@ -55,6 +55,17 @@ export function DashboardPage() {
     };
   }, [load]);
 
+  /* Re-sync the overview whenever the live socket comes back up. */
+  const wasConnected = useRef(false);
+  useEffect(() => {
+    if (connected && !wasConnected.current) {
+      wasConnected.current = true;
+      void load();
+      return;
+    }
+    if (!connected) wasConnected.current = false;
+  }, [connected, load]);
+
   const series = useMemo(() => {
     const cpu = history.map((m) => m.cpu_percent);
     const mem = history.map((m) => ratio(m.mem_used_bytes, m.mem_total_bytes));
@@ -62,11 +73,13 @@ export function DashboardPage() {
     return { cpu, mem, disk };
   }, [history]);
 
-  const metrics = overview?.metrics;
-  const host = overview?.host;
+  /* Live socket wins; the REST overview is the fallback before the first frame. */
+  const metrics = socketMetrics ?? overview?.metrics ?? null;
+  const host = socketHost ?? overview?.host ?? null;
 
   const memPct = ratio(metrics?.mem_used_bytes, metrics?.mem_total_bytes);
   const diskPct = ratio(metrics?.disk_used_bytes, metrics?.disk_total_bytes);
+  const banner = error ?? socketError;
 
   return (
     <>
@@ -80,7 +93,7 @@ export function DashboardPage() {
                 <span className="mono">{host.kernel}</span>
               </>
             ) : (
-              'Live host telemetry, refreshed every 5 seconds.'
+              'Live host telemetry streamed over a WebSocket.'
             )}
           </p>
         </div>
@@ -88,18 +101,27 @@ export function DashboardPage() {
           {lastUpdated ? (
             <span className="card__hint">Updated {lastUpdated.toLocaleTimeString()}</span>
           ) : null}
+          <Badge
+            tone={connected ? 'success' : 'warning'}
+            dot
+            pulse={connected}
+            title={
+            connected ? 'Receiving live samples every ~5 seconds' : 'Attempting to reconnect to the metrics socket'
+          }>
+            {connected ? 'live' : 'reconnecting'}
+          </Badge>
           <Button icon={<Icon name="refresh" size={14} />} onClick={() => void load()} loading={loading}>
             Refresh
           </Button>
         </div>
       </div>
 
-      {error ? (
+      {banner ? (
         <div className="alert" role="alert" style={{ marginBottom: 14 }}>
           <span className="alert__icon" aria-hidden="true">
             <Icon name="alert" size={15} />
           </span>
-          <span>{error}</span>
+          <span>{banner}</span>
         </div>
       ) : null}
 
@@ -107,7 +129,7 @@ export function DashboardPage() {
         <StatCard
           label="CPU"
           icon="cpu"
-          loading={loading && !overview}
+          loading={loading && !overview && !metrics}
           value={formatPercent(metrics?.cpu_percent)}
           meta={host ? `load ${host.load_avg.map((n) => n.toFixed(2)).join(' · ')}` : '—'}
           series={series.cpu}
@@ -117,7 +139,7 @@ export function DashboardPage() {
         <StatCard
           label="Memory"
           icon="memory"
-          loading={loading && !overview}
+          loading={loading && !overview && !metrics}
           value={formatBytes(metrics?.mem_used_bytes)}
           unit={metrics ? `/ ${formatBytes(metrics.mem_total_bytes)}` : undefined}
           meta={`${memPct.toFixed(1)}% of ${formatBytes(metrics?.mem_total_bytes)}`}
@@ -128,7 +150,7 @@ export function DashboardPage() {
         <StatCard
           label="Disk"
           icon="disk"
-          loading={loading && !overview}
+          loading={loading && !overview && !metrics}
           value={formatBytes(metrics?.disk_used_bytes)}
           unit={metrics ? `/ ${formatBytes(metrics.disk_total_bytes)}` : undefined}
           meta={`${diskPct.toFixed(1)}% of ${formatBytes(metrics?.disk_total_bytes)}`}
@@ -151,6 +173,42 @@ export function DashboardPage() {
           sparkColor="var(--success)"
         />
       </div>
+
+      <section className="card" aria-labelledby="live-telemetry-title" style={{ marginBottom: 14 }}>
+        <div className="card__head">
+          <h2 className="card__title" id="live-telemetry-title">
+            Live telemetry
+          </h2>
+          <span className="card__hint">
+            {history.length} sample{history.length === 1 ? '' : 's'} in the last window
+          </span>
+        </div>
+        <div className="card__body">
+          <div className="live-charts">
+            <LiveChart
+              label="CPU %"
+              series={series.cpu}
+              max={100}
+              color="var(--accent)"
+              format={(value) => formatPercent(value)}
+            />
+            <LiveChart
+              label="Memory %"
+              series={series.mem}
+              max={100}
+              color="var(--info)"
+              format={(value) => formatPercent(value)}
+            />
+            <LiveChart
+              label="Disk %"
+              series={series.disk}
+              max={100}
+              color="var(--warning)"
+              format={(value) => formatPercent(value)}
+            />
+          </div>
+        </div>
+      </section>
 
       <div className="grid grid--split">
         <section className="card" aria-labelledby="host-info-title">

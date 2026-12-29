@@ -14,6 +14,7 @@ import (
 	"github.com/opsbay/opsbay/internal/api"
 	"github.com/opsbay/opsbay/internal/auth"
 	"github.com/opsbay/opsbay/internal/config"
+	"github.com/opsbay/opsbay/internal/domain"
 	"github.com/opsbay/opsbay/internal/repository"
 	"github.com/opsbay/opsbay/internal/service"
 	"github.com/opsbay/opsbay/internal/sysagent"
@@ -49,9 +50,8 @@ func run(log *slog.Logger) error {
 	}
 
 	agent := sysagent.New()
-	go sampleMetrics(ctx, log, svc, agent, cfg.MetricsInterval)
-
 	server := api.NewServer(cfg, svc, agent, log)
+	go sampleMetrics(ctx, log, svc, agent, server.PublishMetrics, cfg.MetricsInterval)
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           server.Handler(),
@@ -106,12 +106,16 @@ func openStore(ctx context.Context, cfg config.Config, log *slog.Logger) (reposi
 	return pg, nil
 }
 
-// sampleMetrics records host telemetry on a fixed interval.
-func sampleMetrics(ctx context.Context, log *slog.Logger, svc *service.Service, agent *sysagent.Agent, interval time.Duration) {
+// sampleMetrics records host telemetry on a fixed interval and fans each
+// sample out to live WebSocket subscribers.
+func sampleMetrics(ctx context.Context, log *slog.Logger, svc *service.Service, agent *sysagent.Agent, publish func(domain.Metrics), interval time.Duration) {
 	record := func() {
 		m := agent.Sample()
 		if err := svc.Store().Metrics().Create(ctx, &m); err != nil && ctx.Err() == nil {
 			log.Debug("metrics sample failed", "error", err)
+		}
+		if publish != nil {
+			publish(m)
 		}
 	}
 	record()

@@ -88,6 +88,22 @@ type Metrics struct {
 	Timestamp      time.Time `json:"timestamp"`
 }
 
+// Process is a single entry from the host process table (read from /proc).
+type Process struct {
+	PID        int       `json:"pid"`
+	PPID       int       `json:"ppid"`
+	Name       string    `json:"name"`
+	User       string    `json:"user"`
+	State      string    `json:"state"`
+	Threads    int       `json:"threads"`
+	CPUPercent float64   `json:"cpu_percent"`
+	MemPercent float64   `json:"mem_percent"`
+	RSSBytes   uint64    `json:"rss_bytes"`
+	VSZBytes   uint64    `json:"vsz_bytes"`
+	StartedAt  time.Time `json:"started_at"`
+	Cmdline    string    `json:"cmdline"`
+}
+
 // HostInfo describes the machine running OpsBay.
 type HostInfo struct {
 	Hostname      string     `json:"hostname"`

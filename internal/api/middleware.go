@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bufio"
 	"context"
 	"log/slog"
 	"net"
@@ -86,6 +87,23 @@ type statusRecorder struct {
 func (s *statusRecorder) WriteHeader(code int) {
 	s.status = code
 	s.ResponseWriter.WriteHeader(code)
+}
+
+// Hijack lets protocol upgrades (WebSocket) take over the connection.
+func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hj, ok := s.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, http.ErrNotSupported
+	}
+	s.status = http.StatusSwitchingProtocols
+	return hj.Hijack()
+}
+
+// Flush forwards to the underlying writer when it supports flushing.
+func (s *statusRecorder) Flush() {
+	if f, ok := s.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 // withSecurityHeaders applies conservative browser hardening headers.

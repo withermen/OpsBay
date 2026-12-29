@@ -27,6 +27,7 @@ export type IconName =
   | 'check'
   | 'chevron'
   | 'server'
+  | 'processes'
   | 'shield';
 
 interface IconProps {
@@ -167,6 +168,14 @@ const PATHS: Record<IconName, ReactNode> = {
       <rect x="3.5" y="4" width="17" height="6.5" rx="1.8" />
       <rect x="3.5" y="13.5" width="17" height="6.5" rx="1.8" />
       <path d="M7 7.2h.4M7 16.7h.4" />
+    </>
+  ),
+  processes: (
+    <>
+      <rect x="3" y="4" width="18" height="4" rx="1.4" />
+      <rect x="3" y="10" width="18" height="4" rx="1.4" />
+      <rect x="3" y="16" width="18" height="4" rx="1.4" />
+      <path d="M6.5 6h.4M6.5 12h.4M6.5 18h.4" />
     </>
   ),
   shield: (

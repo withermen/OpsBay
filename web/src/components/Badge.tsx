@@ -5,14 +5,16 @@ export type BadgeTone = 'neutral' | 'success' | 'warning' | 'danger' | 'info';
 interface BadgeProps {
   tone?: BadgeTone;
   dot?: boolean;
+  /** Animate the dot — used by the live telemetry indicator. */
+  pulse?: boolean;
   children: ReactNode;
   title?: string;
 }
 
-export function Badge({ tone = 'neutral', dot = false, children, title }: BadgeProps) {
+export function Badge({ tone = 'neutral', dot = false, pulse = false, children, title }: BadgeProps) {
   return (
     <span className={`badge badge--${tone}`} title={title}>
-      {dot ? <span className="badge__dot" aria-hidden="true" /> : null}
+      {dot ? <span className={`badge__dot${pulse ? ' badge__dot--pulse' : ''}`} aria-hidden="true" /> : null}
       {children}
     </span>
   );

@@ -10,16 +10,18 @@ Built as a single Go binary that serves both the REST API and the React control 
 │                                                              │
 │  /            → React + TS + Vite SPA (web/dist)             │
 │  /api/v1/*    → REST API (auth, domains, metrics, audit,     │
-│                 users)                                       │
+│                 users, processes)                            │
+│  /api/v1/ws/metrics → live telemetry WebSocket stream        │
 │  /health      → liveness/readiness probe                     │
 │                                                              │
-│  internal/api        HTTP handlers, middleware, RBAC         │
+│  internal/api        HTTP handlers, middleware, RBAC, WS hub │
 │  internal/service    business logic + audit trail            │
 │  internal/repository Store interface                        │
 │                      ├── memory.go    (in-memory, default)   │
 │                      └── postgres.go  (pgx pool)             │
 │  internal/auth       Argon2id hashing + HS256 JWT sessions   │
 │  internal/sysagent   /proc telemetry (CPU, mem, disk, net)   │
+│                      + process explorer collector            │
 │  internal/domain     entities + validation rules             │
 │  internal/config     env-driven configuration                │
 └──────────────────────────────────────────────────────────────┘
@@ -86,6 +88,8 @@ See [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md). Summary:
 | `GET` | `/api/v1/auth/me` | any authenticated |
 | `GET` | `/api/v1/overview` | any authenticated |
 | `GET` | `/api/v1/metrics/current`, `/api/v1/metrics/history` | any authenticated |
+| `GET` | `/api/v1/ws/metrics` (WebSocket, `?token=`) | any authenticated |
+| `GET` | `/api/v1/processes` (process explorer) | any authenticated |
 | `GET` | `/api/v1/domains`, `/api/v1/domains/{id}` | any authenticated |
 | `POST`/`PATCH`/`DELETE` | `/api/v1/domains[/{id}]` | `admin`, `operator` |
 | `GET` | `/api/v1/audit` | any authenticated |
@@ -124,8 +128,9 @@ make preview                 # rebuild & restart on :2082
 ## Roadmap
 
 Day 1 ships the platform core: Go API server, layered architecture, dual repository layer
-(PostgreSQL + in-memory), RBAC/JWT auth, audit log, live host telemetry and a React control panel.
+(PostgreSQL + in-memory), RBAC/JWT auth, audit log, live host telemetry, a live WebSocket
+telemetry stream with real-time dashboard charts, a `/proc`-backed process explorer and the
+React control panel.
 
-Next milestones: WebSocket metric streaming, Nginx/Caddy vhost generator, SSL/ACME manager,
-file manager, database manager, cron manager, firewall manager, backups, Docker app store,
-DNS zone editor and 2FA.
+Next milestones: Nginx/Caddy vhost generator, SSL/ACME manager, file manager, database manager,
+cron manager, firewall manager, backups, Docker app store, DNS zone editor and 2FA.

@@ -51,6 +51,33 @@ export interface HostInfo {
   load_avg: number[];
 }
 
+export interface Process {
+  pid: number;
+  ppid: number;
+  name: string;
+  user: string;
+  state: string;
+  threads: number;
+  cpu_percent: number;
+  mem_percent: number;
+  rss_bytes: number;
+  vsz_bytes: number;
+  started_at: string;
+  cmdline: string;
+}
+
+export interface ProcessListResponse {
+  items: Process[];
+  total: number;
+  host: HostInfo;
+}
+
+/** Server -> client frames on `/api/v1/ws/metrics`. */
+export type MetricsSocketMessage =
+  | { type: 'snapshot'; data: { host: HostInfo; metrics: Metrics; history: Metrics[] } }
+  | { type: 'metrics'; data: Metrics }
+  | { type: 'pong' };
+
 export interface Counts {
   domains: number;
   users: number;

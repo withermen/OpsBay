@@ -66,6 +66,51 @@ Request: `{ "username": "admin", "password": "opsbay" }`
 ### `GET /api/v1/metrics/history?points=60`
 200 → `{ "items": [ { ...metrics... } ] }`
 
+### `GET /api/v1/ws/metrics` (WebSocket, live telemetry)
+Auth: `?token=<jwt>` query parameter (browsers cannot set headers on WebSocket
+handshakes). `Authorization: Bearer` and the `opsbay_session` cookie also work.
+Invalid/missing token → HTTP 401 before the upgrade.
+
+Server → client JSON frames:
+```json
+{ "type": "snapshot", "data": { "host": HostInfo, "metrics": Metrics, "history": [Metrics] } }
+{ "type": "metrics",  "data": Metrics }
+{ "type": "pong" }
+```
+- `snapshot` is sent immediately after the handshake; `history` holds up to 60
+  most recent samples, oldest first.
+- `metrics` is pushed on every sampler tick (default every 5s).
+- Client may send `{ "type": "ping" }` and receives `{ "type": "pong" }`.
+- Server also sends RFC 6455 ping frames every 25s; a client that stops
+  responding is dropped after 60s. Slow consumers skip samples (never block).
+- `/health` reports `ws_clients`: the number of live subscribers.
+
+## Process explorer
+
+### `GET /api/v1/processes?limit=100&sort=cpu|mem|pid|name&q=<substr>&state=R|S|D|Z|T`
+Reads the host `/proc` table. 200 →
+```json
+{
+  "items": [
+    {
+      "pid": 1234, "ppid": 1, "name": "nginx", "user": "www-data", "state": "S",
+      "threads": 4, "cpu_percent": 0.5, "mem_percent": 1.2,
+      "rss_bytes": 20480000, "vsz_bytes": 300000000,
+      "started_at": "2025-01-01T00:00:00Z", "cmdline": "nginx: worker process"
+    }
+  ],
+  "total": 231,
+  "host": HostInfo
+}
+```
+- `total` is the number of processes matching the filters before `limit` is applied.
+- `sort` defaults to `cpu` (descending); `mem` sorts by RSS descending, `pid`
+  and `name` ascend. Unknown sort values fall back to `cpu`.
+- `q` is a case-insensitive substring match against name and cmdline.
+- `state` filters on the single-letter Linux process state.
+- `cpu_percent` is a delta between consecutive listings (first call falls back to
+  the process lifetime average, like `top`).
+
 ## Domains
 
 Domain object:
@@ -102,7 +147,7 @@ User object: `{ "id", "username", "email", "role", "created_at" }`
   AuditEvent: `{ "id", "actor", "action", "target", "ip", "created_at" }`
 
 ## Frontend routing (client-side)
-- `/login`, `/` (dashboard), `/domains`, `/audit`, `/users`, `/settings`
+- `/login`, `/` (dashboard, live WebSocket telemetry), `/domains`, `/processes`, `/audit`, `/users`, `/settings`
 - Login screen posts to `/api/v1/auth/login`, stores token in `localStorage` key `opsbay_token`, sends `Authorization: Bearer`.
 - Unauthenticated users hitting protected routes are redirected to `/login`.
 - Branding: **OpsBay** (dark-first engineering UI, light theme toggle, accent `#3b82f6`).

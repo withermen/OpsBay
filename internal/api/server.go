@@ -26,11 +26,20 @@ type Server struct {
 	agent *sysagent.Agent
 	log   *slog.Logger
 	webFS fs.FS
+	hub   *metricsHub
+	procs *sysagent.ProcessCollector
 }
 
 // NewServer constructs the HTTP server, optionally loading the built frontend.
 func NewServer(cfg config.Config, svc *service.Service, agent *sysagent.Agent, log *slog.Logger) *Server {
-	s := &Server{cfg: cfg, svc: svc, agent: agent, log: log}
+	s := &Server{
+		cfg:   cfg,
+		svc:   svc,
+		agent: agent,
+		log:   log,
+		hub:   newMetricsHub(),
+		procs: sysagent.NewProcessCollector(),
+	}
 	// Resolve the web root relative to the working directory.
 	if cfg.WebDir != "" {
 		if abs, err := filepath.Abs(cfg.WebDir); err == nil {
@@ -65,6 +74,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/domains/{id}", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleDeleteDomain))
 
 	mux.HandleFunc("GET /api/v1/audit", s.requireAuth(s.handleListAudit))
+
+	// Live telemetry WebSocket (authenticates via ?token=, header or cookie).
+	mux.HandleFunc("GET /api/v1/ws/metrics", s.handleMetricsWS)
+
+	// Process explorer
+	mux.HandleFunc("GET /api/v1/processes", s.requireAuth(s.handleListProcesses))
 
 	mux.HandleFunc("GET /api/v1/users", s.requireRole(domain.RoleAdmin)(s.handleListUsers))
 	mux.HandleFunc("POST /api/v1/users", s.requireRole(domain.RoleAdmin)(s.handleCreateUser))
@@ -143,11 +158,12 @@ func decodeJSON(r *http.Request, dst any) error {
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":  "ok",
-		"service": "opsbay",
-		"version": s.cfg.Version,
-		"storage": s.svc.Store().Kind(),
-		"time":    time.Now().UTC(),
+		"status":     "ok",
+		"service":    "opsbay",
+		"version":    s.cfg.Version,
+		"storage":    s.svc.Store().Kind(),
+		"ws_clients": s.hub.subscriberCount(),
+		"time":       time.Now().UTC(),
 	})
 }
 
@@ -310,6 +326,23 @@ func (s *Server) handleDeleteDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// ---- handlers: process explorer ----
+
+func (s *Server) handleListProcesses(w http.ResponseWriter, r *http.Request) {
+	q := sysagent.ProcessQuery{
+		Limit: queryInt(r, "limit", 100, 1, 500),
+		Sort:  r.URL.Query().Get("sort"),
+		Q:     r.URL.Query().Get("q"),
+		State: r.URL.Query().Get("state"),
+	}
+	items, total := s.procs.List(q)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items": items,
+		"total": total,
+		"host":  s.agent.HostInfo(),
+	})
 }
 
 // ---- handlers: audit ----
