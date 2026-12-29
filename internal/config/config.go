@@ -1,0 +1,75 @@
+// Package config loads OpsBay runtime configuration from the environment.
+package config
+
+import (
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config holds all runtime settings for the OpsBay server.
+type Config struct {
+	// Addr is the listen address, e.g. "0.0.0.0:2082".
+	Addr string
+	// Port is the TCP port the server listens on.
+	Port int
+	// DatabaseURL is a PostgreSQL DSN. When empty the server runs with the
+	// in-memory repository (ideal for previews, tests and local development).
+	DatabaseURL string
+	// JWTSecret signs session tokens.
+	JWTSecret string
+	// TokenTTL is how long an issued session token stays valid.
+	TokenTTL time.Duration
+	// AdminUsername / AdminPassword seed the initial administrator account.
+	AdminUsername string
+	AdminPassword string
+	// WebDir is the directory containing the built frontend (web/dist).
+	WebDir string
+	// Version is the application version reported by /health.
+	Version string
+	// MetricsInterval controls how often host metrics are sampled.
+	MetricsInterval time.Duration
+}
+
+// Version is the current OpsBay release version.
+const Version = "0.1.0"
+
+// Load reads configuration from environment variables, applying safe defaults.
+func Load() Config {
+	port := envInt("PORT", 2082)
+	host := envStr("HOST", "0.0.0.0")
+
+	cfg := Config{
+		Port:            port,
+		Addr:            host + ":" + strconv.Itoa(port),
+		DatabaseURL:     strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		JWTSecret:       envStr("OPSBAY_JWT_SECRET", "opsbay-dev-insecure-secret-change-me"),
+		TokenTTL:        time.Duration(envInt("OPSBAY_TOKEN_TTL_HOURS", 24)) * time.Hour,
+		AdminUsername:   envStr("OPSBAY_ADMIN_USERNAME", "admin"),
+		AdminPassword:   envStr("OPSBAY_ADMIN_PASSWORD", "opsbay"),
+		WebDir:          envStr("OPSBAY_WEB_DIR", "web/dist"),
+		Version:         Version,
+		MetricsInterval: time.Duration(envInt("OPSBAY_METRICS_INTERVAL_SECONDS", 5)) * time.Second,
+	}
+	if cfg.MetricsInterval < time.Second {
+		cfg.MetricsInterval = time.Second
+	}
+	return cfg
+}
+
+func envStr(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
+}
+
+func envInt(key string, def int) int {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return def
+}

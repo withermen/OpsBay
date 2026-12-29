@@ -1,0 +1,131 @@
+# OpsBay
+
+**A modern, self-hosted web hosting & server control panel** — an open-source alternative to cPanel / Plesk / 1Panel / CyberPanel.
+
+Built as a single Go binary that serves both the REST API and the React control panel UI on one port (`2082`).
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│  OpsBay  (single binary on 0.0.0.0:2082)                     │
+│                                                              │
+│  /            → React + TS + Vite SPA (web/dist)             │
+│  /api/v1/*    → REST API (auth, domains, metrics, audit,     │
+│                 users)                                       │
+│  /health      → liveness/readiness probe                     │
+│                                                              │
+│  internal/api        HTTP handlers, middleware, RBAC         │
+│  internal/service    business logic + audit trail            │
+│  internal/repository Store interface                        │
+│                      ├── memory.go    (in-memory, default)   │
+│                      └── postgres.go  (pgx pool)             │
+│  internal/auth       Argon2id hashing + HS256 JWT sessions   │
+│  internal/sysagent   /proc telemetry (CPU, mem, disk, net)   │
+│  internal/domain     entities + validation rules             │
+│  internal/config     env-driven configuration                │
+└──────────────────────────────────────────────────────────────┘
+```
+
+## Quick start
+
+```bash
+# 1. Build the frontend
+npm --prefix web install
+npm --prefix web run build
+
+# 2. Run the server (in-memory store, no database required)
+go run ./cmd/opsbay
+# → http://127.0.0.1:2082
+
+# Or build the binary
+go build -o /tmp/opsbay ./cmd/opsbay && PORT=2082 /tmp/opsbay
+```
+
+Default credentials: **`admin` / `opsbay`** (override with `OPSBAY_ADMIN_USERNAME` / `OPSBAY_ADMIN_PASSWORD`).
+
+### Preview helper
+
+```bash
+./scripts/restart-preview.sh   # builds backend + frontend, restarts on :2082, waits for /health
+```
+
+### With PostgreSQL
+
+```bash
+cp .env.example .env
+docker compose up -d postgres
+psql "$DATABASE_URL" -f migrations/0001_init.up.sql
+DATABASE_URL="$DATABASE_URL" go run ./cmd/opsbay
+```
+
+When `DATABASE_URL` is unset (or unreachable) OpsBay transparently falls back to the in-memory
+store so the panel always boots — useful for previews, CI and tests.
+
+## Configuration
+
+| Env var | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `2082` | HTTP listen port |
+| `HOST` | `0.0.0.0` | HTTP bind address |
+| `DATABASE_URL` | *(empty → in-memory)* | PostgreSQL DSN |
+| `OPSBAY_JWT_SECRET` | dev value | HMAC secret for session tokens |
+| `OPSBAY_TOKEN_TTL_HOURS` | `24` | Session token lifetime |
+| `OPSBAY_ADMIN_USERNAME` | `admin` | Seeded admin username |
+| `OPSBAY_ADMIN_PASSWORD` | `opsbay` | Seeded admin password |
+| `OPSBAY_WEB_DIR` | `web/dist` | Built frontend directory |
+| `OPSBAY_METRICS_INTERVAL_SECONDS` | `5` | Telemetry sampling interval |
+
+## API
+
+See [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md). Summary:
+
+| Method | Path | Role |
+| --- | --- | --- |
+| `GET` | `/health` | public |
+| `POST` | `/api/v1/auth/login` | public |
+| `POST` | `/api/v1/auth/logout` | public |
+| `GET` | `/api/v1/auth/me` | any authenticated |
+| `GET` | `/api/v1/overview` | any authenticated |
+| `GET` | `/api/v1/metrics/current`, `/api/v1/metrics/history` | any authenticated |
+| `GET` | `/api/v1/domains`, `/api/v1/domains/{id}` | any authenticated |
+| `POST`/`PATCH`/`DELETE` | `/api/v1/domains[/{id}]` | `admin`, `operator` |
+| `GET` | `/api/v1/audit` | any authenticated |
+| `GET`/`POST` | `/api/v1/users` | `admin` only |
+
+Auth: `Authorization: Bearer <jwt>` (an `opsbay_session` HttpOnly cookie is also accepted).
+
+## RBAC
+
+| Role | Capabilities |
+| --- | --- |
+| `admin` | everything, including user management |
+| `operator` | read everything, create/update/delete domains |
+| `viewer` | read-only |
+
+## Security posture
+
+- Argon2id password hashing (64 MiB, t=1, p=4) with per-password salts and constant-time verification.
+- HS256 JWT session tokens with server-side session records → real revocation on logout.
+- Role checks enforced server-side via middleware on every mutating route.
+- Strict JSON decoding (`DisallowUnknownFields`, 1 MiB body cap).
+- Input validation: hostname regex, absolute + traversal-free document roots, PHP version, roles.
+- Security headers (`nosniff`, `X-Frame-Options: DENY`, referrer policy, permissions policy).
+- No shell interpolation anywhere; the system agent reads `/proc` and `/sys` directly.
+- Audit trail for logins, failures, domain and user mutations.
+
+## Development
+
+```bash
+go vet ./...                 # static analysis
+go test ./...                # unit + HTTP integration tests
+npm --prefix web run build   # typecheck + production bundle
+make preview                 # rebuild & restart on :2082
+```
+
+## Roadmap
+
+Day 1 ships the platform core: Go API server, layered architecture, dual repository layer
+(PostgreSQL + in-memory), RBAC/JWT auth, audit log, live host telemetry and a React control panel.
+
+Next milestones: WebSocket metric streaming, Nginx/Caddy vhost generator, SSL/ACME manager,
+file manager, database manager, cron manager, firewall manager, backups, Docker app store,
+DNS zone editor and 2FA.

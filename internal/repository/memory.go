@@ -1,0 +1,276 @@
+package repository
+
+import (
+	"context"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/opsbay/opsbay/internal/domain"
+)
+
+// MemoryStore is a thread-safe in-memory Store used for tests, previews and
+// local development when no PostgreSQL instance is available.
+type MemoryStore struct {
+	mu       sync.RWMutex
+	users    map[string]*domain.User
+	domains  map[string]*domain.Domain
+	audit    []domain.AuditEvent
+	sessions map[string]*domain.Session
+	metrics  []domain.Metrics
+}
+
+// NewMemoryStore returns an empty in-memory store.
+func NewMemoryStore() *MemoryStore {
+	return &MemoryStore{
+		users:    make(map[string]*domain.User),
+		domains:  make(map[string]*domain.Domain),
+		sessions: make(map[string]*domain.Session),
+		audit:    make([]domain.AuditEvent, 0, 64),
+		metrics:  make([]domain.Metrics, 0, 256),
+	}
+}
+
+func (s *MemoryStore) Users() UserRepository       { return &memUsers{s} }
+func (s *MemoryStore) Domains() DomainRepository   { return &memDomains{s} }
+func (s *MemoryStore) Audit() AuditRepository      { return &memAudit{s} }
+func (s *MemoryStore) Sessions() SessionRepository { return &memSessions{s} }
+func (s *MemoryStore) Metrics() MetricsRepository  { return &memMetrics{s} }
+func (s *MemoryStore) Ping(context.Context) error  { return nil }
+func (s *MemoryStore) Close() error                { return nil }
+func (s *MemoryStore) Kind() string                { return "memory" }
+
+// ---- users ----
+
+type memUsers struct{ s *MemoryStore }
+
+func (r *memUsers) Create(_ context.Context, u *domain.User) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	for _, existing := range r.s.users {
+		if strings.EqualFold(existing.Username, u.Username) {
+			return domain.ErrConflict
+		}
+		if strings.EqualFold(existing.Email, u.Email) {
+			return domain.ErrConflict
+		}
+	}
+	cp := *u
+	r.s.users[cp.ID] = &cp
+	return nil
+}
+
+func (r *memUsers) GetByID(_ context.Context, id string) (*domain.User, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	u, ok := r.s.users[id]
+	if !ok {
+		return nil, domain.ErrNotFound
+	}
+	cp := *u
+	return &cp, nil
+}
+
+func (r *memUsers) GetByUsername(_ context.Context, username string) (*domain.User, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	for _, u := range r.s.users {
+		if strings.EqualFold(u.Username, username) {
+			cp := *u
+			return &cp, nil
+		}
+	}
+	return nil, domain.ErrNotFound
+}
+
+func (r *memUsers) List(_ context.Context) ([]domain.User, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	out := make([]domain.User, 0, len(r.s.users))
+	for _, u := range r.s.users {
+		out = append(out, *u)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (r *memUsers) Count(_ context.Context) (int, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	return len(r.s.users), nil
+}
+
+// ---- domains ----
+
+type memDomains struct{ s *MemoryStore }
+
+func (r *memDomains) Create(_ context.Context, d *domain.Domain) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	for _, existing := range r.s.domains {
+		if strings.EqualFold(existing.Name, d.Name) {
+			return domain.ErrConflict
+		}
+	}
+	cp := *d
+	r.s.domains[cp.ID] = &cp
+	return nil
+}
+
+func (r *memDomains) GetByID(_ context.Context, id string) (*domain.Domain, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	d, ok := r.s.domains[id]
+	if !ok {
+		return nil, domain.ErrNotFound
+	}
+	cp := *d
+	return &cp, nil
+}
+
+func (r *memDomains) GetByName(_ context.Context, name string) (*domain.Domain, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	for _, d := range r.s.domains {
+		if strings.EqualFold(d.Name, name) {
+			cp := *d
+			return &cp, nil
+		}
+	}
+	return nil, domain.ErrNotFound
+}
+
+func (r *memDomains) List(_ context.Context) ([]domain.Domain, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	out := make([]domain.Domain, 0, len(r.s.domains))
+	for _, d := range r.s.domains {
+		out = append(out, *d)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (r *memDomains) Update(_ context.Context, d *domain.Domain) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	if _, ok := r.s.domains[d.ID]; !ok {
+		return domain.ErrNotFound
+	}
+	for id, existing := range r.s.domains {
+		if id != d.ID && strings.EqualFold(existing.Name, d.Name) {
+			return domain.ErrConflict
+		}
+	}
+	cp := *d
+	r.s.domains[cp.ID] = &cp
+	return nil
+}
+
+func (r *memDomains) Delete(_ context.Context, id string) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	if _, ok := r.s.domains[id]; !ok {
+		return domain.ErrNotFound
+	}
+	delete(r.s.domains, id)
+	return nil
+}
+
+func (r *memDomains) Count(_ context.Context) (int, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	return len(r.s.domains), nil
+}
+
+// ---- audit ----
+
+type memAudit struct{ s *MemoryStore }
+
+func (r *memAudit) Create(_ context.Context, e *domain.AuditEvent) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	r.s.audit = append(r.s.audit, *e)
+	return nil
+}
+
+func (r *memAudit) List(_ context.Context, limit int) ([]domain.AuditEvent, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	out := make([]domain.AuditEvent, len(r.s.audit))
+	copy(out, r.s.audit)
+	// newest first
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (r *memAudit) Count(_ context.Context) (int, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	return len(r.s.audit), nil
+}
+
+// ---- sessions ----
+
+type memSessions struct{ s *MemoryStore }
+
+func (r *memSessions) Create(_ context.Context, s *domain.Session) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	cp := *s
+	r.s.sessions[cp.ID] = &cp
+	return nil
+}
+
+func (r *memSessions) GetByTokenHash(_ context.Context, hash string) (*domain.Session, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	for _, s := range r.s.sessions {
+		if s.TokenHash == hash {
+			cp := *s
+			return &cp, nil
+		}
+	}
+	return nil, domain.ErrNotFound
+}
+
+func (r *memSessions) Revoke(_ context.Context, id string, at time.Time) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	s, ok := r.s.sessions[id]
+	if !ok {
+		return domain.ErrNotFound
+	}
+	t := at
+	s.RevokedAt = &t
+	return nil
+}
+
+// ---- metrics ----
+
+type memMetrics struct{ s *MemoryStore }
+
+func (r *memMetrics) Create(_ context.Context, m *domain.Metrics) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	r.s.metrics = append(r.s.metrics, *m)
+	if len(r.s.metrics) > 2000 {
+		r.s.metrics = r.s.metrics[len(r.s.metrics)-2000:]
+	}
+	return nil
+}
+
+func (r *memMetrics) List(_ context.Context, limit int) ([]domain.Metrics, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	out := make([]domain.Metrics, len(r.s.metrics))
+	copy(out, r.s.metrics)
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out, nil
+}

@@ -1,0 +1,37 @@
+# --- Go ---
+/opsbay
+/opsbay-preview
+/bin/
+*.exe
+*.test
+*.out
+coverage.out
+coverage.html
+
+# --- Frontend ---
+web/node_modules/
+web/dist/
+web/.vite/
+node_modules/
+npm-debug.log*
+
+# --- Environment / secrets ---
+.env
+.env.*
+!.env.example
+
+# --- Logs ---
+*.log
+logs/
+
+# --- Temp / preview artifacts ---
+/tmp/
+*.tmp
+*.pid
+
+# --- OS / editor noise ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

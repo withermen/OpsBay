@@ -1,0 +1,123 @@
+/**
+ * OpsBay API contract types — mirrors docs/API_CONTRACT.md (v1).
+ */
+
+export type Role = 'admin' | 'operator' | 'viewer';
+
+export interface User {
+  id: string;
+  username: string;
+  email: string;
+  role: Role | string;
+  created_at?: string;
+}
+
+export interface Domain {
+  id: string;
+  name: string;
+  document_root: string;
+  php_version: string;
+  ssl_enabled: boolean;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AuditEvent {
+  id: string;
+  actor: string;
+  action: string;
+  target: string;
+  ip: string;
+  created_at: string;
+}
+
+export interface Metrics {
+  cpu_percent: number;
+  mem_used_bytes: number;
+  mem_total_bytes: number;
+  disk_used_bytes: number;
+  disk_total_bytes: number;
+  net_rx_bytes: number;
+  net_tx_bytes: number;
+  timestamp: string;
+}
+
+export interface HostInfo {
+  hostname: string;
+  os: string;
+  kernel: string;
+  uptime_seconds: number;
+  load_avg: number[];
+}
+
+export interface Counts {
+  domains: number;
+  users: number;
+  audit_events: number;
+}
+
+export interface Overview {
+  host: HostInfo;
+  metrics: Metrics;
+  counts: Counts;
+  recent_audit: AuditEvent[];
+}
+
+export interface LoginResponse {
+  token: string;
+  expires_at: string;
+  user: User;
+}
+
+export interface MeResponse {
+  user: User;
+}
+
+export interface OkResponse {
+  ok: boolean;
+}
+
+export interface ListResponse<T> {
+  items: T[];
+  total: number;
+}
+
+export interface DomainResponse {
+  domain: Domain;
+}
+
+export interface UserResponse {
+  user: User;
+}
+
+export interface DomainPayload {
+  name: string;
+  document_root: string;
+  php_version: string;
+  ssl_enabled: boolean;
+}
+
+export type DomainPatch = Partial<DomainPayload> & { status?: string };
+
+export interface CreateUserPayload {
+  username: string;
+  email: string;
+  password: string;
+  role: Role;
+}
+
+export interface HealthResponse {
+  status: string;
+  service: string;
+  version: string;
+  time: string;
+}
+
+/** Shape of the JSON error envelope returned by the API. */
+export interface ApiErrorEnvelope {
+  error?: {
+    code?: string;
+    message?: string;
+  };
+}

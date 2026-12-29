@@ -1,0 +1,42 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: opsbay-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-opsbay}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-opsbay}
+      POSTGRES_DB: ${POSTGRES_DB:-opsbay}
+    volumes:
+      - opsbay_pgdata:/var/lib/postgresql/data
+      # Schema is applied on first boot of an empty data volume.
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-opsbay} -d ${POSTGRES_DB:-opsbay}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  opsbay:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    container_name: opsbay
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: "2082"
+      DATABASE_URL: ${DATABASE_URL:-postgres://opsbay:opsbay@postgres:5432/opsbay?sslmode=disable}
+      OPSBAY_ADMIN_USERNAME: ${OPSBAY_ADMIN_USERNAME:-admin}
+      OPSBAY_ADMIN_PASSWORD: ${OPSBAY_ADMIN_PASSWORD:-opsbay}
+      OPSBAY_JWT_SECRET: ${OPSBAY_JWT_SECRET:-change-me}
+    ports:
+      - "2082:2082"
+
+volumes:
+  opsbay_pgdata:
