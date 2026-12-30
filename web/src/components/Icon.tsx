@@ -30,7 +30,8 @@ export type IconName =
   | 'processes'
   | 'shield'
   | 'copy'
-  | 'code';
+  | 'code'
+  | 'key';
 
 interface IconProps {
   name: IconName;
@@ -196,6 +197,14 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="m9 8-4 4 4 4" />
       <path d="m15 8 4 4-4 4" />
+    </>
+  ),
+  key: (
+    <>
+      <circle cx="8" cy="8" r="4" />
+      <path d="m11 11 8 8" />
+      <path d="m16.5 16.5 2-2" />
+      <path d="m19 19 1.5-1.5" />
     </>
   ),
 };

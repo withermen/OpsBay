@@ -295,3 +295,67 @@ See [`VHOST_TEMPLATES.md`](VHOST_TEMPLATES.md) for what the generated templates 
 - Login screen posts to `/api/v1/auth/login`, stores token in `localStorage` key `opsbay_token`, sends `Authorization: Bearer`.
 - Unauthenticated users hitting protected routes are redirected to `/login`.
 - Branding: **OpsBay** (dark-first engineering UI, light theme toggle, accent `#3b82f6`).
+
+## Certificates (SSL/TLS)
+
+The certificate store holds imported PEM certificates, OpsBay-issued self-signed
+certificates (ECDSA P-256) and ACME HTTP-01 orders. Reads are open to any
+authenticated role; every mutation requires `admin` or `operator`.
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| `GET` | `/api/v1/certificates?status=&domain_id=` | any authenticated |
+| `GET` | `/api/v1/certificates/summary` | any authenticated |
+| `GET` | `/api/v1/certificates/{id}` | any authenticated |
+| `POST` | `/api/v1/certificates` (import PEM) | `admin`, `operator` |
+| `POST` | `/api/v1/certificates/self-signed` | `admin`, `operator` |
+| `POST` | `/api/v1/certificates/{id}/renew` | `admin`, `operator` |
+| `POST` | `/api/v1/certificates/{id}/challenge` | `admin`, `operator` |
+| `DELETE` | `/api/v1/certificates/{id}` | `admin`, `operator` |
+| `GET` | `/.well-known/acme-challenge/{token}` (ACME HTTP-01 responder) | public |
+
+Certificate object:
+```json
+{
+  "id": "cert_9f2a1b7c3d4e5f60",
+  "domain_id": "d_ab12cd34ef56ab78",
+  "common_name": "example.com",
+  "sans": ["example.com", "www.example.com"],
+  "issuer": "example.com",
+  "serial": "1a2b3c4d5e6f7081",
+  "key_type": "ECDSA P-256",
+  "fingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  "not_before": "2026-01-01T00:00:00Z",
+  "not_after": "2026-04-01T00:00:00Z",
+  "status": "valid",
+  "source": "self-signed",
+  "auto_renew": true,
+  "created_at": "2026-01-01T00:00:00Z",
+  "updated_at": "2026-01-01T00:00:00Z",
+  "days_left": 90
+}
+```
+
+- `GET /api/v1/certificates?status=&domain_id=` → `{ "items": [Certificate], "total": 1 }`
+- `GET /api/v1/certificates/summary` → `{ "total", "valid", "expiring", "expired", "pending", "challenges", "next_expiry" }`
+- `GET /api/v1/certificates/{id}` → `{ "certificate": Certificate }`
+- `POST /api/v1/certificates` body `{ "domain_id", "common_name", "sans", "cert_pem", "key_pem", "auto_renew" }` → 201 `{ "certificate": Certificate }`
+  - 409 `conflict` on duplicate `fingerprint`; 422 `unprocessable_certificate` when the PEM cannot be parsed or the key does not match the certificate.
+- `POST /api/v1/certificates/self-signed` body `{ "domain_id", "common_name", "sans", "days" }` → 201 `{ "certificate": Certificate, "cert_pem": "..." }`
+- `POST /api/v1/certificates/{id}/renew` → 200 `{ "certificate": Certificate, "cert_pem": "..." }`
+  - 409 `renew_unsupported` for `source: "imported"`; 409 `acme_not_configured` for `source: "acme"`.
+- `POST /api/v1/certificates/{id}/challenge` → 200 `{ "certificate_id", "token", "key_authorization", "path", "expires_at" }`
+- `DELETE /api/v1/certificates/{id}` → 200 `{ "ok": true }`
+- `GET /.well-known/acme-challenge/{token}` (public) → 200 `text/plain` key authorization, 404 when the token is unknown or expired.
+
+Status rules: `expired` when `not_after` is in the past, `expiring` when fewer than
+30 days remain, otherwise `valid`; `pending` while an ACME order is outstanding.
+
+Notes: the private key is never returned by the API; `fingerprint` is the SHA-256
+of the DER-encoded leaf certificate; SANs are lowercase, deduplicated and always
+include the common name; `domain_id` is not a foreign key.
+
+Audit actions: `certificate.import`, `certificate.self_signed`,
+`certificate.renew`, `certificate.delete`, `certificate.challenge`.
+
+See [`CERTIFICATES.md`](CERTIFICATES.md) for the full reference.

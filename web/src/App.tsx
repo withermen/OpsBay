@@ -2,6 +2,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { EmptyState } from './components/EmptyState';
 import { AuditPage } from './pages/AuditPage';
+import { CertificatesPage } from './pages/CertificatesPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DomainsPage } from './pages/DomainsPage';
 import { LoginPage } from './pages/LoginPage';
@@ -80,6 +81,7 @@ export default function App() {
               <Routes>
                 <Route path="/" element={<DashboardPage />} />
                 <Route path="/domains" element={<DomainsPage />} />
+                <Route path="/certificates" element={<CertificatesPage />} />
                 <Route path="/processes" element={<ProcessesPage />} />
                 <Route path="/audit" element={<AuditPage />} />
                 <Route

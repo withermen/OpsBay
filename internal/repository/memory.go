@@ -13,33 +13,36 @@ import (
 // MemoryStore is a thread-safe in-memory Store used for tests, previews and
 // local development when no PostgreSQL instance is available.
 type MemoryStore struct {
-	mu       sync.RWMutex
-	users    map[string]*domain.User
-	domains  map[string]*domain.Domain
-	audit    []domain.AuditEvent
-	sessions map[string]*domain.Session
-	metrics  []domain.Metrics
+	mu           sync.RWMutex
+	users        map[string]*domain.User
+	domains      map[string]*domain.Domain
+	audit        []domain.AuditEvent
+	sessions     map[string]*domain.Session
+	metrics      []domain.Metrics
+	certificates map[string]*domain.Certificate
 }
 
 // NewMemoryStore returns an empty in-memory store.
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
-		users:    make(map[string]*domain.User),
-		domains:  make(map[string]*domain.Domain),
-		sessions: make(map[string]*domain.Session),
-		audit:    make([]domain.AuditEvent, 0, 64),
-		metrics:  make([]domain.Metrics, 0, 256),
+		users:        make(map[string]*domain.User),
+		domains:      make(map[string]*domain.Domain),
+		sessions:     make(map[string]*domain.Session),
+		audit:        make([]domain.AuditEvent, 0, 64),
+		metrics:      make([]domain.Metrics, 0, 256),
+		certificates: make(map[string]*domain.Certificate),
 	}
 }
 
-func (s *MemoryStore) Users() UserRepository       { return &memUsers{s} }
-func (s *MemoryStore) Domains() DomainRepository   { return &memDomains{s} }
-func (s *MemoryStore) Audit() AuditRepository      { return &memAudit{s} }
-func (s *MemoryStore) Sessions() SessionRepository { return &memSessions{s} }
-func (s *MemoryStore) Metrics() MetricsRepository  { return &memMetrics{s} }
-func (s *MemoryStore) Ping(context.Context) error  { return nil }
-func (s *MemoryStore) Close() error                { return nil }
-func (s *MemoryStore) Kind() string                { return "memory" }
+func (s *MemoryStore) Users() UserRepository               { return &memUsers{s} }
+func (s *MemoryStore) Domains() DomainRepository           { return &memDomains{s} }
+func (s *MemoryStore) Audit() AuditRepository              { return &memAudit{s} }
+func (s *MemoryStore) Sessions() SessionRepository         { return &memSessions{s} }
+func (s *MemoryStore) Metrics() MetricsRepository          { return &memMetrics{s} }
+func (s *MemoryStore) Certificates() CertificateRepository { return &memCertificates{s} }
+func (s *MemoryStore) Ping(context.Context) error          { return nil }
+func (s *MemoryStore) Close() error                        { return nil }
+func (s *MemoryStore) Kind() string                        { return "memory" }
 
 // ---- users ----
 
@@ -273,4 +276,100 @@ func (r *memMetrics) List(_ context.Context, limit int) ([]domain.Metrics, error
 		out = out[len(out)-limit:]
 	}
 	return out, nil
+}
+
+// ---- certificates ----
+
+type memCertificates struct{ s *MemoryStore }
+
+func cloneCert(c *domain.Certificate) *domain.Certificate {
+	cp := *c
+	cp.SANs = append([]string(nil), c.SANs...)
+	return &cp
+}
+
+func (r *memCertificates) Create(_ context.Context, c *domain.Certificate) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	for _, existing := range r.s.certificates {
+		if existing.Fingerprint == c.Fingerprint {
+			return domain.ErrConflict
+		}
+	}
+	r.s.certificates[c.ID] = cloneCert(c)
+	return nil
+}
+
+func (r *memCertificates) GetByID(_ context.Context, id string) (*domain.Certificate, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	c, ok := r.s.certificates[id]
+	if !ok {
+		return nil, domain.ErrNotFound
+	}
+	return cloneCert(c), nil
+}
+
+func (r *memCertificates) GetByFingerprint(_ context.Context, fp string) (*domain.Certificate, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	for _, c := range r.s.certificates {
+		if c.Fingerprint == fp {
+			return cloneCert(c), nil
+		}
+	}
+	return nil, domain.ErrNotFound
+}
+
+func (r *memCertificates) List(_ context.Context, filter CertificateFilter) ([]domain.Certificate, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	out := make([]domain.Certificate, 0, len(r.s.certificates))
+	for _, c := range r.s.certificates {
+		if filter.Status != "" && c.Status != filter.Status {
+			continue
+		}
+		if filter.DomainID != "" && c.DomainID != filter.DomainID {
+			continue
+		}
+		out = append(out, *cloneCert(c))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].NotAfter.Equal(out[j].NotAfter) {
+			return out[i].CommonName < out[j].CommonName
+		}
+		return out[i].NotAfter.Before(out[j].NotAfter)
+	})
+	return out, nil
+}
+
+func (r *memCertificates) Update(_ context.Context, c *domain.Certificate) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	if _, ok := r.s.certificates[c.ID]; !ok {
+		return domain.ErrNotFound
+	}
+	for id, existing := range r.s.certificates {
+		if id != c.ID && existing.Fingerprint == c.Fingerprint {
+			return domain.ErrConflict
+		}
+	}
+	r.s.certificates[c.ID] = cloneCert(c)
+	return nil
+}
+
+func (r *memCertificates) Delete(_ context.Context, id string) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	if _, ok := r.s.certificates[id]; !ok {
+		return domain.ErrNotFound
+	}
+	delete(r.s.certificates, id)
+	return nil
+}
+
+func (r *memCertificates) Count(_ context.Context) (int, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	return len(r.s.certificates), nil
 }

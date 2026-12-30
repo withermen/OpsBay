@@ -22,6 +22,7 @@ Built as a single Go binary that serves both the REST API and the React control 
 │  internal/auth       Argon2id hashing + HS256 JWT sessions   │
 │  internal/sysagent   /proc telemetry (CPU, mem, disk, net)   │
 │                      + process explorer collector            │
+│  internal/certs      X.509 PEM parsing, self-signed issuance │
 │  internal/domain     entities + validation rules             │
 │  internal/config     env-driven configuration                │
 └──────────────────────────────────────────────────────────────┘
@@ -29,6 +30,11 @@ Built as a single Go binary that serves both the REST API and the React control 
 
 ## Features
 
+- **SSL / TLS certificate manager** — import PEM bundles, issue self-signed certificates
+  (real ECDSA P-256 via `crypto/x509`), track expiry with derived `valid` / `expiring` /
+  `expired` status, renew self-signed certs, and register ACME HTTP-01 challenges served
+  publicly at `/.well-known/acme-challenge/{token}`. Private keys are never returned by
+  the API. See [`docs/CERTIFICATES.md`](docs/CERTIFICATES.md).
 - **Web server config generator** — renders Nginx or Caddy virtual-host configs from a
   domain record (`GET /api/v1/domains/{id}/vhost`), with a structural validator and a
   safe reload hook (`GET /api/v1/webserver/status`). Dry-run by default: OpsBay never
@@ -112,6 +118,11 @@ See [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md). Summary:
 | `GET` | `/api/v1/domains/{id}/vhost` (nginx/caddy config generator) | any authenticated |
 | `POST` | `/api/v1/domains/{id}/vhost/apply` (install + reload, dry-run by default) | `admin`, `operator` |
 | `GET` | `/api/v1/webserver/status` | any authenticated |
+| `GET` | `/api/v1/certificates`, `/api/v1/certificates/summary`, `/api/v1/certificates/{id}` | any authenticated |
+| `POST` | `/api/v1/certificates` (import PEM), `/api/v1/certificates/self-signed` | `admin`, `operator` |
+| `POST` | `/api/v1/certificates/{id}/renew`, `/api/v1/certificates/{id}/challenge` | `admin`, `operator` |
+| `DELETE` | `/api/v1/certificates/{id}` | `admin`, `operator` |
+| `GET` | `/.well-known/acme-challenge/{token}` (ACME HTTP-01 responder) | public |
 | `POST`/`PATCH`/`DELETE` | `/api/v1/domains[/{id}]` | `admin`, `operator` |
 | `GET` | `/api/v1/audit` | any authenticated |
 | `GET`/`POST` | `/api/v1/users` | `admin` only |
@@ -160,5 +171,9 @@ The Nginx/Caddy vhost generator landed next: `GET /api/v1/domains/{id}/vhost` re
 validated virtual-host config and `GET /api/v1/webserver/status` reports what OpsBay can
 see on the host.
 
-Remaining milestones: SSL/ACME manager, file manager, database manager, cron manager,
-firewall manager, backups, Docker app store, DNS zone editor and 2FA.
+The certificate manager landed next: `GET /api/v1/certificates` lists imported,
+self-signed and ACME certificates with expiry monitoring, and
+`GET /.well-known/acme-challenge/{token}` answers HTTP-01 validation requests.
+
+Remaining milestones: ACME account/order automation, file manager, database manager,
+cron manager, firewall manager, backups, Docker app store, DNS zone editor and 2FA.

@@ -89,6 +89,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/domains/{id}/vhost/apply", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleApplyDomainVHost))
 	mux.HandleFunc("GET /api/v1/webserver/status", s.requireAuth(s.handleWebserverStatus))
 
+	// SSL/TLS certificate manager
+	mux.HandleFunc("GET /api/v1/certificates", s.requireAuth(s.handleListCertificates))
+	mux.HandleFunc("GET /api/v1/certificates/summary", s.requireAuth(s.handleCertificateSummary))
+	mux.HandleFunc("POST /api/v1/certificates", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleImportCertificate))
+	mux.HandleFunc("POST /api/v1/certificates/self-signed", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleIssueSelfSigned))
+	mux.HandleFunc("GET /api/v1/certificates/{id}", s.requireAuth(s.handleGetCertificate))
+	mux.HandleFunc("POST /api/v1/certificates/{id}/renew", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleRenewCertificate))
+	mux.HandleFunc("POST /api/v1/certificates/{id}/challenge", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleCreateChallenge))
+	mux.HandleFunc("DELETE /api/v1/certificates/{id}", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleDeleteCertificate))
+
+	// Public ACME HTTP-01 challenge responder (must be reachable by the CA).
+	mux.HandleFunc("GET /.well-known/acme-challenge/{token}", s.handleACMEChallenge)
+
 	// Live telemetry WebSocket (authenticates via ?token=, header or cookie).
 	mux.HandleFunc("GET /api/v1/ws/metrics", s.handleMetricsWS)
 
@@ -257,6 +270,11 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	certSummary, err := s.svc.CertificateSummary(ctx)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"host":    s.agent.HostInfo(),
 		"metrics": s.agent.Sample(),
@@ -264,7 +282,9 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 			"domains":      len(domains),
 			"users":        len(users),
 			"audit_events": auditTotal,
+			"certificates": certSummary.Total,
 		},
+		"certificates": certSummary,
 		"recent_audit": audit,
 	})
 }

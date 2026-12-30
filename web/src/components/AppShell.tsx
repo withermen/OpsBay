@@ -9,7 +9,14 @@ import { Icon, type IconName } from './Icon';
 
 interface NavEntry {
   to: string;
-  labelKey: 'nav.dashboard' | 'nav.domains' | 'nav.processes' | 'nav.audit' | 'nav.users' | 'nav.settings';
+  labelKey:
+    | 'nav.dashboard'
+    | 'nav.domains'
+    | 'nav.certificates'
+    | 'nav.processes'
+    | 'nav.audit'
+    | 'nav.users'
+    | 'nav.settings';
   icon: IconName;
   adminOnly?: boolean;
   end?: boolean;
@@ -18,6 +25,7 @@ interface NavEntry {
 const NAV: NavEntry[] = [
   { to: '/', labelKey: 'nav.dashboard', icon: 'dashboard', end: true },
   { to: '/domains', labelKey: 'nav.domains', icon: 'domains' },
+  { to: '/certificates', labelKey: 'nav.certificates', icon: 'lock' },
   { to: '/processes', labelKey: 'nav.processes', icon: 'processes' },
   { to: '/audit', labelKey: 'nav.audit', icon: 'audit' },
   { to: '/users', labelKey: 'nav.users', icon: 'users', adminOnly: true },

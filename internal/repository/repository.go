@@ -49,6 +49,25 @@ type MetricsRepository interface {
 	List(ctx context.Context, limit int) ([]domain.Metrics, error)
 }
 
+// CertificateFilter narrows a certificate listing.
+type CertificateFilter struct {
+	// Status restricts results to one derived status ("" = all).
+	Status string
+	// DomainID restricts results to a single domain ("" = all).
+	DomainID string
+}
+
+// CertificateRepository persists TLS certificates.
+type CertificateRepository interface {
+	Create(ctx context.Context, c *domain.Certificate) error
+	GetByID(ctx context.Context, id string) (*domain.Certificate, error)
+	GetByFingerprint(ctx context.Context, fingerprint string) (*domain.Certificate, error)
+	List(ctx context.Context, filter CertificateFilter) ([]domain.Certificate, error)
+	Update(ctx context.Context, c *domain.Certificate) error
+	Delete(ctx context.Context, id string) error
+	Count(ctx context.Context) (int, error)
+}
+
 // Store aggregates every repository used by the service layer.
 type Store interface {
 	Users() UserRepository
@@ -56,6 +75,7 @@ type Store interface {
 	Audit() AuditRepository
 	Sessions() SessionRepository
 	Metrics() MetricsRepository
+	Certificates() CertificateRepository
 	// Ping verifies backend connectivity (used by readiness probes).
 	Ping(ctx context.Context) error
 	// Close releases backend resources.

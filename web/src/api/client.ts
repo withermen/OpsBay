@@ -1,12 +1,18 @@
 import type {
   ApiErrorEnvelope,
   AuditEvent,
+  CertificateChallengeResponse,
+  CertificateIssueResponse,
+  CertificateResponse,
+  CertificateSummary,
+  Certificate,
   CreateUserPayload,
   Domain,
   DomainPatch,
   DomainPayload,
   DomainResponse,
   HealthResponse,
+  ImportCertificatePayload,
   ListResponse,
   LoginResponse,
   MeResponse,
@@ -14,6 +20,7 @@ import type {
   OkResponse,
   Overview,
   ProcessListResponse,
+  SelfSignedPayload,
   User,
   UserResponse,
   VHostApplyResponse,
@@ -278,6 +285,33 @@ export const endpoints = {
 
   webserverStatus: (signal?: AbortSignal) =>
     request<WebserverStatus>(`${API_PREFIX}/webserver/status`, { signal }),
+
+  certificates: (params: { status?: string; domain_id?: string } = {}, signal?: AbortSignal) =>
+    request<ListResponse<Certificate>>(`${API_PREFIX}/certificates`, {
+      query: { status: params.status, domain_id: params.domain_id },
+      signal,
+    }),
+  certificateSummary: (signal?: AbortSignal) =>
+    request<CertificateSummary>(`${API_PREFIX}/certificates/summary`, { signal }),
+  certificate: (id: string) =>
+    request<CertificateResponse>(`${API_PREFIX}/certificates/${encodeURIComponent(id)}`),
+  importCertificate: (payload: ImportCertificatePayload) =>
+    request<CertificateResponse>(`${API_PREFIX}/certificates`, { method: 'POST', body: payload }),
+  issueSelfSigned: (payload: SelfSignedPayload) =>
+    request<CertificateIssueResponse>(`${API_PREFIX}/certificates/self-signed`, {
+      method: 'POST',
+      body: payload,
+    }),
+  renewCertificate: (id: string) =>
+    request<CertificateIssueResponse>(`${API_PREFIX}/certificates/${encodeURIComponent(id)}/renew`, {
+      method: 'POST',
+    }),
+  createChallenge: (id: string) =>
+    request<CertificateChallengeResponse>(`${API_PREFIX}/certificates/${encodeURIComponent(id)}/challenge`, {
+      method: 'POST',
+    }),
+  deleteCertificate: (id: string) =>
+    request<OkResponse>(`${API_PREFIX}/certificates/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
 
 /* ------------------------------------------------------------------ */

@@ -17,14 +17,17 @@ import (
 
 // Service aggregates every business operation exposed by the API.
 type Service struct {
-	store  repository.Store
-	tokens *auth.TokenIssuer
-	now    func() time.Time
+	store      repository.Store
+	tokens     *auth.TokenIssuer
+	now        func() time.Time
+	challenges *challengeStore
 }
 
 // New builds a Service.
 func New(store repository.Store, tokens *auth.TokenIssuer) *Service {
-	return &Service{store: store, tokens: tokens, now: time.Now}
+	s := &Service{store: store, tokens: tokens, now: time.Now}
+	s.challenges = newChallengeStore(func() time.Time { return s.now() })
+	return s
 }
 
 // Store exposes the underlying store (used by health checks).

@@ -197,6 +197,75 @@ export interface VHostApplyResponse {
   result: VHostApplyResult;
 }
 
+/* ------------------------------------------------------------------ */
+/* SSL / TLS certificates                                              */
+/* ------------------------------------------------------------------ */
+
+export type CertificateStatus = 'valid' | 'expiring' | 'expired' | 'pending';
+export type CertificateSource = 'imported' | 'self-signed' | 'acme';
+
+export interface Certificate {
+  id: string;
+  domain_id: string;
+  common_name: string;
+  sans: string[];
+  issuer: string;
+  serial: string;
+  key_type: string;
+  fingerprint: string;
+  not_before: string;
+  not_after: string;
+  days_left: number;
+  status: CertificateStatus;
+  source: CertificateSource;
+  auto_renew: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CertificateSummary {
+  total: number;
+  valid: number;
+  expiring: number;
+  expired: number;
+  pending: number;
+  challenges: number;
+  next_expiry: string | null;
+}
+
+export interface CertificateResponse {
+  certificate: Certificate;
+}
+
+export interface CertificateIssueResponse {
+  certificate: Certificate;
+  cert_pem: string;
+}
+
+export interface CertificateChallengeResponse {
+  certificate_id: string;
+  token: string;
+  key_authorization: string;
+  path: string;
+  expires_at: string;
+}
+
+export interface ImportCertificatePayload {
+  domain_id?: string;
+  common_name: string;
+  sans?: string[];
+  cert_pem: string;
+  key_pem?: string;
+  auto_renew?: boolean;
+}
+
+export interface SelfSignedPayload {
+  domain_id?: string;
+  common_name: string;
+  sans?: string[];
+  days?: number;
+}
+
 /** Shape of the JSON error envelope returned by the API. */
 export interface ApiErrorEnvelope {
   error?: {

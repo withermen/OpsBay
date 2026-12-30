@@ -46,8 +46,11 @@ func (s *PostgresStore) Domains() DomainRepository   { return &pgDomains{s.pool}
 func (s *PostgresStore) Audit() AuditRepository      { return &pgAudit{s.pool} }
 func (s *PostgresStore) Sessions() SessionRepository { return &pgSessions{s.pool} }
 func (s *PostgresStore) Metrics() MetricsRepository  { return &pgMetrics{s.pool} }
-func (s *PostgresStore) Kind() string                { return "postgres" }
-func (s *PostgresStore) Close() error                { s.pool.Close(); return nil }
+func (s *PostgresStore) Certificates() CertificateRepository {
+	return &pgCertificates{s.pool}
+}
+func (s *PostgresStore) Kind() string { return "postgres" }
+func (s *PostgresStore) Close() error { s.pool.Close(); return nil }
 
 func (s *PostgresStore) Ping(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -310,4 +313,115 @@ func (r *pgMetrics) List(ctx context.Context, limit int) ([]domain.Metrics, erro
 		out[i], out[j] = out[j], out[i]
 	}
 	return out, nil
+}
+
+// ---- certificates ----
+
+type pgCertificates struct{ pool *pgxpool.Pool }
+
+const certColumns = `id, domain_id, common_name, sans, issuer, serial, key_type, fingerprint,
+	cert_pem, key_pem, not_before, not_after, status, source, auto_renew, created_at, updated_at`
+
+func (r *pgCertificates) Create(ctx context.Context, c *domain.Certificate) error {
+	const q = `INSERT INTO certificates (id, domain_id, common_name, sans, issuer, serial, key_type,
+	               fingerprint, cert_pem, key_pem, not_before, not_after, status, source, auto_renew,
+	               created_at, updated_at)
+	           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`
+	_, err := r.pool.Exec(ctx, q, c.ID, c.DomainID, c.CommonName, c.SANs, c.Issuer, c.Serial, c.KeyType,
+		c.Fingerprint, c.CertPEM, c.KeyPEM, c.NotBefore, c.NotAfter, c.Status, c.Source, c.AutoRenew,
+		c.CreatedAt, c.UpdatedAt)
+	return mapPGError(err)
+}
+
+func (r *pgCertificates) GetByID(ctx context.Context, id string) (*domain.Certificate, error) {
+	return r.scanOne(ctx, `SELECT `+certColumns+` FROM certificates WHERE id=$1`, id)
+}
+
+func (r *pgCertificates) GetByFingerprint(ctx context.Context, fp string) (*domain.Certificate, error) {
+	return r.scanOne(ctx, `SELECT `+certColumns+` FROM certificates WHERE fingerprint=$1`, fp)
+}
+
+func (r *pgCertificates) scanOne(ctx context.Context, q string, args ...any) (*domain.Certificate, error) {
+	row := r.pool.QueryRow(ctx, q, args...)
+	c, err := scanCert(row)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	return c, nil
+}
+
+func scanCert(row pgx.Row) (*domain.Certificate, error) {
+	var c domain.Certificate
+	err := row.Scan(&c.ID, &c.DomainID, &c.CommonName, &c.SANs, &c.Issuer, &c.Serial, &c.KeyType,
+		&c.Fingerprint, &c.CertPEM, &c.KeyPEM, &c.NotBefore, &c.NotAfter, &c.Status, &c.Source,
+		&c.AutoRenew, &c.CreatedAt, &c.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	if c.SANs == nil {
+		c.SANs = []string{}
+	}
+	return &c, nil
+}
+
+func (r *pgCertificates) List(ctx context.Context, filter CertificateFilter) ([]domain.Certificate, error) {
+	q := `SELECT ` + certColumns + ` FROM certificates WHERE 1=1`
+	args := make([]any, 0, 2)
+	if filter.Status != "" {
+		args = append(args, filter.Status)
+		q += fmt.Sprintf(" AND status=$%d", len(args))
+	}
+	if filter.DomainID != "" {
+		args = append(args, filter.DomainID)
+		q += fmt.Sprintf(" AND domain_id=$%d", len(args))
+	}
+	q += " ORDER BY not_after ASC, common_name ASC"
+	rows, err := r.pool.Query(ctx, q, args...)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+	out := make([]domain.Certificate, 0, 8)
+	for rows.Next() {
+		c, err := scanCert(rows)
+		if err != nil {
+			return nil, mapPGError(err)
+		}
+		out = append(out, *c)
+	}
+	return out, mapPGError(rows.Err())
+}
+
+func (r *pgCertificates) Update(ctx context.Context, c *domain.Certificate) error {
+	const q = `UPDATE certificates SET domain_id=$2, common_name=$3, sans=$4, issuer=$5, serial=$6,
+	               key_type=$7, fingerprint=$8, cert_pem=$9, key_pem=$10, not_before=$11, not_after=$12,
+	               status=$13, source=$14, auto_renew=$15, updated_at=$16
+	           WHERE id=$1`
+	tag, err := r.pool.Exec(ctx, q, c.ID, c.DomainID, c.CommonName, c.SANs, c.Issuer, c.Serial,
+		c.KeyType, c.Fingerprint, c.CertPEM, c.KeyPEM, c.NotBefore, c.NotAfter, c.Status, c.Source,
+		c.AutoRenew, c.UpdatedAt)
+	if err != nil {
+		return mapPGError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (r *pgCertificates) Delete(ctx context.Context, id string) error {
+	tag, err := r.pool.Exec(ctx, `DELETE FROM certificates WHERE id=$1`, id)
+	if err != nil {
+		return mapPGError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (r *pgCertificates) Count(ctx context.Context) (int, error) {
+	var n int
+	err := r.pool.QueryRow(ctx, `SELECT count(*) FROM certificates`).Scan(&n)
+	return n, mapPGError(err)
 }
