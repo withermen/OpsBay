@@ -30,6 +30,20 @@ type Config struct {
 	Version string
 	// MetricsInterval controls how often host metrics are sampled.
 	MetricsInterval time.Duration
+	// WebServer holds the guarded web server reload configuration.
+	WebServer WebServerConfig
+}
+
+// WebServerConfig configures the nginx/caddy config generator and reload hook.
+type WebServerConfig struct {
+	// ReloadEnabled gates every filesystem write and reload call. Default false.
+	ReloadEnabled bool
+	// NginxBin / CaddyBin are binary names or absolute paths.
+	NginxBin string
+	CaddyBin string
+	// NginxSitesDir / CaddySitesDir are where generated vhosts are installed.
+	NginxSitesDir string
+	CaddySitesDir string
 }
 
 // Version is the current OpsBay release version.
@@ -51,6 +65,13 @@ func Load() Config {
 		WebDir:          envStr("OPSBAY_WEB_DIR", "web/dist"),
 		Version:         Version,
 		MetricsInterval: time.Duration(envInt("OPSBAY_METRICS_INTERVAL_SECONDS", 5)) * time.Second,
+		WebServer: WebServerConfig{
+			ReloadEnabled: envBool("OPSBAY_WEBSERVER_RELOAD_ENABLED", false),
+			NginxBin:      envStr("OPSBAY_NGINX_BIN", "nginx"),
+			CaddyBin:      envStr("OPSBAY_CADDY_BIN", "caddy"),
+			NginxSitesDir: envStr("OPSBAY_NGINX_SITES_DIR", "/etc/nginx/conf.d"),
+			CaddySitesDir: envStr("OPSBAY_CADDY_SITES_DIR", "/etc/caddy/sites"),
+		},
 	}
 	if cfg.MetricsInterval < time.Second {
 		cfg.MetricsInterval = time.Second
@@ -72,4 +93,20 @@ func envInt(key string, def int) int {
 		}
 	}
 	return def
+}
+
+// envBool parses a boolean environment variable. Anything other than a
+// recognised truthy value leaves the default in place.
+func envBool(key string, def bool) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	switch v {
+	case "":
+		return def
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return def
+	}
 }

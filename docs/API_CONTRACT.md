@@ -6,6 +6,26 @@ Auth: `Authorization: Bearer <token>` (also accepted: cookie `opsbay_session`).
 
 All JSON. Errors: `{"error":{"code":"string","message":"string"}}` with proper HTTP status.
 
+## Endpoint index
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| `GET` | `/health` | public |
+| `POST` | `/api/v1/auth/login` | public |
+| `POST` | `/api/v1/auth/logout` | public |
+| `GET` | `/api/v1/auth/me` | any authenticated |
+| `GET` | `/api/v1/overview` | any authenticated |
+| `GET` | `/api/v1/metrics/current`, `/api/v1/metrics/history` | any authenticated |
+| `GET` | `/api/v1/ws/metrics` (WebSocket, `?token=`) | any authenticated |
+| `GET` | `/api/v1/processes` | any authenticated |
+| `GET` | `/api/v1/domains`, `/api/v1/domains/{id}` | any authenticated |
+| `POST`/`PATCH`/`DELETE` | `/api/v1/domains[/{id}]` | `admin`, `operator` |
+| `GET` | `/api/v1/domains/{id}/vhost` (web server config generator) | any authenticated |
+| `POST` | `/api/v1/domains/{id}/vhost/apply` (install + reload, dry-run by default) | `admin`, `operator` |
+| `GET` | `/api/v1/webserver/status` | any authenticated |
+| `GET` | `/api/v1/audit` | any authenticated |
+| `GET`/`POST` | `/api/v1/users` | `admin` only |
+
 ## Public
 
 ### `GET /health`
@@ -145,6 +165,130 @@ User object: `{ "id", "username", "email", "role", "created_at" }`
 
 - `GET /api/v1/audit?limit=50` → `{ "items": [AuditEvent], "total": 5 }`
   AuditEvent: `{ "id", "actor", "action", "target", "ip", "created_at" }`
+
+## Web server config generator
+
+Renders an Nginx or Caddy virtual-host config from a stored `Domain` record, validates
+the result structurally, and exposes a safe reload hook. Generation is always
+side-effect free: OpsBay never writes to or reloads a real web server unless
+`OPSBAY_WEBSERVER_RELOAD_ENABLED=true` (default `false` = dry-run only).
+
+Both endpoints require authentication; any role (`admin`, `operator`, `viewer`) may call them.
+
+### `GET /api/v1/domains/{id}/vhost`
+
+Query params (all optional):
+
+| Param | Values | Default | Meaning |
+| --- | --- | --- | --- |
+| `server` | `nginx` \| `caddy` | `nginx` | Template engine to render with |
+| `https` | `1`/`true` \| `0`/`false` | derived from the domain's `ssl_enabled` flag | Force (or suppress) the TLS server block |
+| `proxy` | upstream URL, e.g. `http://127.0.0.1:3000` | *(none)* | Render a reverse-proxy site instead of a PHP/static site. Must match `http(s)://host[:port]` |
+| `aliases` | comma-separated extra hostnames, e.g. `www.example.com,example.net` | *(none)* | Additional `server_name` entries. Each validated as a DNS name, max 20 |
+| `body_size` | max request body size, e.g. `32m` | `32m` | Pattern `^[0-9]{1,6}[kKmMgG]?$` |
+
+200 →
+```json
+{
+  "domain_id": "d_ab12cd34ef56ab78",
+  "domain": "example.com",
+  "server": "nginx",
+  "filename": "example.com.conf",
+  "config": "# OpsBay generated vhost ...\nserver {\n ... \n}\n",
+  "warnings": ["PHP is not enabled for this domain; rendering a static site block."],
+  "validation": { "ok": true, "issues": [] },
+  "generated_at": "2026-01-01T00:00:00Z"
+}
+```
+
+- `filename` is the suggested file name for the rendered config (e.g. `example.com.conf`).
+- `warnings` is a list of human-readable notes; it is empty when nothing is worth flagging.
+- `validation` is the result of a structural check of the generated text.
+  `validation.issues` items are `{ "severity": "error" | "warn", "line": 0, "message": "..." }`
+  and `validation.ok` is `true` when no `error`-severity issue was found.
+- `generated_at` is the RFC 3339 timestamp of the render.
+
+Errors:
+- 400 `invalid_input` — bad `server` name, malformed `proxy` URL, invalid `aliases`
+  entry (or more than 20), or a `body_size` that does not match the pattern.
+- 404 `not_found` — unknown domain id.
+- 401 `unauthorized` — missing/invalid session.
+
+### `POST /api/v1/domains/{id}/vhost/apply` (admin | operator)
+
+Installs the rendered config into the engine's sites directory, runs the engine's
+own config test (`nginx -t` / `caddy validate`) and reloads it.
+
+Accepts the same query parameters as the preview endpoint (`server`, `https`,
+`proxy`, `aliases`, `body_size`). No request body.
+
+**Guarded by default.** Unless `OPSBAY_WEBSERVER_RELOAD_ENABLED=true` the endpoint
+refuses with `409 reload_disabled` and touches nothing on the host.
+
+200 →
+```json
+{
+  "filename": "example.com.conf",
+  "result": {
+    "server": "nginx",
+    "path": "/etc/nginx/conf.d/example.com.conf",
+    "written": true,
+    "tested": true,
+    "reloaded": true,
+    "output": "nginx: configuration file /etc/nginx/nginx.conf test is successful",
+    "applied_at": "2026-01-01T00:00:00Z"
+  }
+}
+```
+
+Safety behaviour:
+- The config is written atomically (temp file + `fsync` + `rename`, mode `0644`).
+- Subprocesses are invoked with argument arrays and a 10s timeout — never a shell.
+- If the engine's config test fails the newly written file is **removed again**
+  (rollback) and the call returns `422 invalid_config`.
+- A config that fails OpsBay's own structural validator is never written.
+
+Errors: `409 reload_disabled`, `412 server_unavailable` (binary not on PATH),
+`422 invalid_config` (structural check or engine config test failed),
+`400 invalid_input`, `404 not_found`, `403 forbidden` (viewer role).
+Success is recorded in the audit log as `vhost.apply`.
+
+### `GET /api/v1/webserver/status`
+
+Reports which web servers OpsBay can see on this host and whether real reloads are enabled.
+
+200 →
+```json
+{
+  "reload_enabled": false,
+  "servers": [
+    { "name": "nginx", "available": false, "path": "", "version": "", "config_dir": "/etc/nginx/conf.d" },
+    { "name": "caddy", "available": false, "path": "", "version": "", "config_dir": "/etc/caddy/sites" }
+  ]
+}
+```
+
+- `available` is `true` when the binary is found on `PATH` (or via the
+  `OPSBAY_NGINX_BIN` / `OPSBAY_CADDY_BIN` env override).
+- `path` is the resolved binary path, empty when not available.
+- `version` is the first line of `<bin> version`, empty when not available.
+- `config_dir` is the directory OpsBay would drop generated configs into.
+- `reload_enabled` reflects `OPSBAY_WEBSERVER_RELOAD_ENABLED` (default `false` =
+  dry-run only).
+
+Errors: 401 `unauthorized`.
+
+### Web server environment variables
+
+| Env var | Default | Purpose |
+| --- | --- | --- |
+| `OPSBAY_WEBSERVER_RELOAD_ENABLED` | `false` | Allow OpsBay to write config files and reload the real web server. Off = dry-run only |
+| `OPSBAY_NGINX_BIN` | `nginx` | Nginx binary name or absolute path |
+| `OPSBAY_CADDY_BIN` | `caddy` | Caddy binary name or absolute path |
+| `OPSBAY_NGINX_SITES_DIR` | `/etc/nginx/conf.d` | Nginx vhost drop-in directory |
+| `OPSBAY_CADDY_SITES_DIR` | `/etc/caddy/sites` | Caddy site directory |
+
+See [`VHOST_TEMPLATES.md`](VHOST_TEMPLATES.md) for what the generated templates contain.
 
 ## Frontend routing (client-side)
 - `/login`, `/` (dashboard, live WebSocket telemetry), `/domains`, `/processes`, `/audit`, `/users`, `/settings`

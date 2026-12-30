@@ -2,34 +2,35 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../state/auth';
 import { useTheme } from '../state/theme';
+import { LanguageSwitch, useI18n, type I18nKey } from '../lib/i18n';
 import { initials } from '../lib/format';
 import { IconButton } from './Button';
 import { Icon, type IconName } from './Icon';
 
 interface NavEntry {
   to: string;
-  label: string;
+  labelKey: 'nav.dashboard' | 'nav.domains' | 'nav.processes' | 'nav.audit' | 'nav.users' | 'nav.settings';
   icon: IconName;
   adminOnly?: boolean;
   end?: boolean;
 }
 
 const NAV: NavEntry[] = [
-  { to: '/', label: 'Dashboard', icon: 'dashboard', end: true },
-  { to: '/domains', label: 'Domains', icon: 'domains' },
-  { to: '/processes', label: 'Processes', icon: 'processes' },
-  { to: '/audit', label: 'Audit log', icon: 'audit' },
-  { to: '/users', label: 'Users', icon: 'users', adminOnly: true },
-  { to: '/settings', label: 'Settings', icon: 'settings' },
+  { to: '/', labelKey: 'nav.dashboard', icon: 'dashboard', end: true },
+  { to: '/domains', labelKey: 'nav.domains', icon: 'domains' },
+  { to: '/processes', labelKey: 'nav.processes', icon: 'processes' },
+  { to: '/audit', labelKey: 'nav.audit', icon: 'audit' },
+  { to: '/users', labelKey: 'nav.users', icon: 'users', adminOnly: true },
+  { to: '/settings', labelKey: 'nav.settings', icon: 'settings' },
 ];
 
-const TITLES: Record<string, { title: string; subtitle: string }> = {
-  '/': { title: 'Dashboard', subtitle: 'Host health and live metrics' },
-  '/domains': { title: 'Domains', subtitle: 'Virtual hosts, document roots and TLS' },
-  '/processes': { title: 'Processes', subtitle: 'Live process explorer for this node' },
-  '/audit': { title: 'Audit log', subtitle: 'Every mutating action on this node' },
-  '/users': { title: 'Users', subtitle: 'Panel accounts and roles' },
-  '/settings': { title: 'Settings', subtitle: 'Session, API and appearance' },
+const TITLES: Record<string, { title: I18nKey; subtitle: I18nKey }> = {
+  '/': { title: 'title.dashboard', subtitle: 'title.dashboard.sub' },
+  '/domains': { title: 'title.domains', subtitle: 'title.domains.sub' },
+  '/processes': { title: 'title.processes', subtitle: 'title.processes.sub' },
+  '/audit': { title: 'title.audit', subtitle: 'title.audit.sub' },
+  '/users': { title: 'title.users', subtitle: 'title.users.sub' },
+  '/settings': { title: 'title.settings', subtitle: 'title.settings.sub' },
 };
 
 interface AppShellProps {
@@ -39,6 +40,7 @@ interface AppShellProps {
 export function AppShell({ children }: AppShellProps) {
   const { user, isAdmin, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const { t } = useI18n();
   const location = useLocation();
   const [navOpen, setNavOpen] = useState(false);
 
@@ -57,7 +59,7 @@ export function AppShell({ children }: AppShellProps) {
     return () => document.removeEventListener('keydown', onKey);
   }, [navOpen]);
 
-  const meta = TITLES[location.pathname] ?? { title: 'OpsBay', subtitle: '' };
+  const meta = TITLES[location.pathname];
   const entries = NAV.filter((entry) => !entry.adminOnly || isAdmin);
 
   return (
@@ -69,12 +71,12 @@ export function AppShell({ children }: AppShellProps) {
           </span>
           <span>
             <span className="brand__name">OpsBay</span>
-            <span className="brand__tag">Control Panel</span>
+            <span className="brand__tag">{t('nav.brandTag')}</span>
           </span>
         </NavLink>
 
         <nav className="nav" aria-label="Sections">
-          <span className="nav__label">Manage</span>
+          <span className="nav__label">{t('nav.section.manage')}</span>
           {entries.map((entry) => (
             <NavLink
               key={entry.to}
@@ -85,7 +87,7 @@ export function AppShell({ children }: AppShellProps) {
               <span className="nav__icon" aria-hidden="true">
                 <Icon name={entry.icon} size={16} />
               </span>
-              {entry.label}
+              {t(entry.labelKey)}
             </NavLink>
           ))}
         </nav>
@@ -102,7 +104,7 @@ export function AppShell({ children }: AppShellProps) {
           </div>
           <button type="button" className="btn btn--ghost btn--block" onClick={() => void logout()}>
             <Icon name="logout" size={15} />
-            Sign out
+            {t('nav.signOut')}
           </button>
         </div>
       </aside>
@@ -111,17 +113,22 @@ export function AppShell({ children }: AppShellProps) {
 
       <div className="main">
         <header className="topbar">
-          <IconButton label={navOpen ? 'Close navigation' : 'Open navigation'} className="topbar__menu" onClick={() => setNavOpen((v) => !v)}>
+          <IconButton
+            label={navOpen ? t('nav.close') : t('nav.open')}
+            className="topbar__menu"
+            onClick={() => setNavOpen((v) => !v)}
+          >
             <Icon name={navOpen ? 'close' : 'menu'} size={18} />
           </IconButton>
-          <div>
-            <p className="topbar__title">{meta.title}</p>
-            {meta.subtitle ? <p className="topbar__subtitle">{meta.subtitle}</p> : null}
+          <div className="topbar__titles">
+            <p className="topbar__title">{meta ? t(meta.title) : 'OpsBay'}</p>
+            {meta ? <p className="topbar__subtitle">{t(meta.subtitle)}</p> : null}
           </div>
           <div className="topbar__spacer" />
           <div className="topbar__actions">
+            <LanguageSwitch />
             <IconButton
-              label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              label={theme === 'dark' ? t('theme.toLight') : t('theme.toDark')}
               onClick={toggleTheme}
             >
               <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} />

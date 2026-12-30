@@ -9,11 +9,13 @@ import { LiveChart } from '../components/LiveChart';
 import { StatCard } from '../components/StatCard';
 import { formatBytes, formatPercent, formatRelative, formatUptime, ratio } from '../lib/format';
 import { useMetricsSocket } from '../lib/useMetricsSocket';
+import { useI18n } from '../lib/i18n';
 
 /** The overview payload (host, counts, recent audit) refreshes slowly. */
 const OVERVIEW_MS = 30_000;
 
 export function DashboardPage() {
+  const { t } = useI18n();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -85,7 +87,7 @@ export function DashboardPage() {
     <>
       <div className="page-head">
         <div>
-          <h1 className="page-head__title">Dashboard</h1>
+          <h1 className="page-head__title">{t('title.dashboard')}</h1>
           <p className="page-head__desc">
             {host ? (
               <>

@@ -10,6 +10,7 @@ import { Modal } from '../components/Modal';
 import { Table, TBody, Td, Th, THead, TableMessageRow } from '../components/Table';
 import { useToast } from '../components/Toast';
 import { formatDate, isValidEmail, isValidUsername } from '../lib/format';
+import { useI18n } from '../lib/i18n';
 
 const ROLE_OPTIONS: Array<{ value: Role; label: string }> = [
   { value: 'admin', label: 'Admin — full access' },
@@ -35,6 +36,7 @@ type Errors = Partial<Record<keyof CreateForm, string>>;
 const EMPTY_FORM: CreateForm = { username: '', email: '', password: '', role: 'operator' };
 
 export function UsersPage() {
+  const { t } = useI18n();
   const toast = useToast();
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
@@ -121,7 +123,7 @@ export function UsersPage() {
     <>
       <div className="page-head">
         <div>
-          <h1 className="page-head__title">Users</h1>
+          <h1 className="page-head__title">{t('users.title')}</h1>
           <p className="page-head__desc">
             {users.length} panel account{users.length === 1 ? '' : 's'} with access to this node.
           </p>
@@ -150,10 +152,10 @@ export function UsersPage() {
           <Table caption="Panel users">
             <THead>
               <tr>
-                <Th>Username</Th>
-                <Th>Email</Th>
-                <Th>Role</Th>
-                <Th>Created</Th>
+                <Th>{t('users.col.username')}</Th>
+                <Th>{t('users.col.email')}</Th>
+                <Th>{t('users.col.role')}</Th>
+                <Th>{t('users.col.created')}</Th>
               </tr>
             </THead>
             <TBody>

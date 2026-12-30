@@ -7,6 +7,7 @@ import { EmptyState } from '../components/EmptyState';
 import { Icon } from '../components/Icon';
 import { Table, TableMessageRow, TBody, Td, Th, THead } from '../components/Table';
 import { formatBytes, formatPercent } from '../lib/format';
+import { useI18n } from '../lib/i18n';
 
 const REFRESH_MS = 5_000;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -62,6 +63,7 @@ function stateLabel(state: string): string {
 }
 
 export function ProcessesPage() {
+  const { t } = useI18n();
   const [processes, setProcesses] = useState<Process[]>([]);
   const [total, setTotal] = useState(0);
   const [host, setHost] = useState<HostInfo | null>(null);
@@ -140,7 +142,7 @@ export function ProcessesPage() {
     <>
       <div className="page-head">
         <div>
-          <h1 className="page-head__title">Processes</h1>
+          <h1 className="page-head__title">{t('proc.title')}</h1>
           <p className="page-head__desc">{summary}</p>
         </div>
         <div className="page-head__actions">
@@ -155,7 +157,7 @@ export function ProcessesPage() {
               id="process-search"
               className="input"
               type="search"
-              placeholder="Filter by name, user or command…"
+              placeholder={t('proc.search')}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
@@ -211,13 +213,13 @@ export function ProcessesPage() {
             <THead>
               <tr>
                 <Th className="cell-right">PID</Th>
-                <Th>Name</Th>
-                <Th>User</Th>
-                <Th>State</Th>
+                <Th>{t('proc.col.name')}</Th>
+                <Th>{t('proc.col.user')}</Th>
+                <Th>{t('proc.col.state')}</Th>
                 <Th className="cell-right">Threads</Th>
-                <Th>CPU %</Th>
-                <Th>Memory</Th>
-                <Th>Command</Th>
+                <Th>{t('proc.col.cpu')}</Th>
+                <Th>{t('proc.col.mem')}</Th>
+                <Th>{t('proc.col.cmd')}</Th>
               </tr>
             </THead>
             <TBody>

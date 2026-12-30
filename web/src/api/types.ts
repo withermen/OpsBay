@@ -141,6 +141,62 @@ export interface HealthResponse {
   time: string;
 }
 
+/* ------------------------------------------------------------------ */
+/* Web server config generator                                         */
+/* ------------------------------------------------------------------ */
+
+export type VHostServer = 'nginx' | 'caddy';
+
+export interface VHostIssue {
+  severity: 'error' | 'warn';
+  line: number;
+  message: string;
+}
+
+export interface VHostValidation {
+  ok: boolean;
+  issues: VHostIssue[];
+}
+
+export interface VHostPreview {
+  domain_id: string;
+  domain: string;
+  server: VHostServer;
+  filename: string;
+  config: string;
+  warnings: string[];
+  validation: VHostValidation;
+  generated_at: string;
+}
+
+export interface WebserverEntry {
+  name: string;
+  available: boolean;
+  path: string;
+  version: string;
+  config_dir: string;
+}
+
+export interface WebserverStatus {
+  reload_enabled: boolean;
+  servers: WebserverEntry[];
+}
+
+export interface VHostApplyResult {
+  server: VHostServer;
+  path: string;
+  written: boolean;
+  tested: boolean;
+  reloaded: boolean;
+  output: string;
+  applied_at: string;
+}
+
+export interface VHostApplyResponse {
+  filename: string;
+  result: VHostApplyResult;
+}
+
 /** Shape of the JSON error envelope returned by the API. */
 export interface ApiErrorEnvelope {
   error?: {

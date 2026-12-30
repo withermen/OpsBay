@@ -16,6 +16,9 @@ import type {
   ProcessListResponse,
   User,
   UserResponse,
+  VHostApplyResponse,
+  VHostPreview,
+  WebserverStatus,
 } from './types';
 
 export const TOKEN_KEY = 'opsbay_token';
@@ -229,6 +232,52 @@ export const endpoints = {
       query: { limit: params.limit, sort: params.sort, q: params.q, state: params.state },
       signal,
     }),
+
+  /**
+   * Render (and structurally validate) the nginx/caddy virtual host for a
+   * domain. `https` is sent explicitly as '1'/'0' whenever it is defined so the
+   * server can tell "not specified" apart from "false".
+   */
+  vhost: (
+    id: string,
+    params: {
+      server?: 'nginx' | 'caddy';
+      https?: boolean;
+      proxy?: string;
+      aliases?: string;
+      body_size?: string;
+    } = {},
+    signal?: AbortSignal,
+  ) =>
+    request<VHostPreview>(`${API_PREFIX}/domains/${encodeURIComponent(id)}/vhost`, {
+      query: {
+        server: params.server,
+        https: params.https === undefined ? undefined : params.https ? '1' : '0',
+        proxy: params.proxy || undefined,
+        aliases: params.aliases || undefined,
+        body_size: params.body_size || undefined,
+      },
+      signal,
+    }),
+
+  /** Install + reload the rendered vhost (dry-run unless the host opted in). */
+  applyVhost: (
+    id: string,
+    params: { server?: 'nginx' | 'caddy'; https?: boolean; proxy?: string; aliases?: string; body_size?: string } = {},
+  ) =>
+    request<VHostApplyResponse>(`${API_PREFIX}/domains/${encodeURIComponent(id)}/vhost/apply`, {
+      method: 'POST',
+      query: {
+        server: params.server,
+        https: params.https === undefined ? undefined : params.https ? '1' : '0',
+        proxy: params.proxy || undefined,
+        aliases: params.aliases || undefined,
+        body_size: params.body_size || undefined,
+      },
+    }),
+
+  webserverStatus: (signal?: AbortSignal) =>
+    request<WebserverStatus>(`${API_PREFIX}/webserver/status`, { signal }),
 };
 
 /* ------------------------------------------------------------------ */

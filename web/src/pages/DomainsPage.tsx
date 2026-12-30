@@ -9,10 +9,16 @@ import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
 import { Table, TBody, Td, Th, THead, TableMessageRow } from '../components/Table';
 import { useToast } from '../components/Toast';
+import { VHostModal } from '../components/VHostModal';
+import { useAuth } from '../state/auth';
+import { useI18n } from '../lib/i18n';
 import { formatDate } from '../lib/format';
 
 export function DomainsPage() {
   const toast = useToast();
+  const { t } = useI18n();
+  const { user } = useAuth();
+  const canApply = user?.role === 'admin' || user?.role === 'operator';
   const [domains, setDomains] = useState<Domain[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -23,6 +29,7 @@ export function DomainsPage() {
   const [pendingDelete, setPendingDelete] = useState<Domain | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [vhostDomain, setVhostDomain] = useState<Domain | null>(null);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -72,7 +79,7 @@ export function DomainsPage() {
       if (mode === 'create') return [...prev, domain].sort((a, b) => a.name.localeCompare(b.name));
       return prev.map((d) => (d.id === domain.id ? domain : d));
     });
-    toast.success(mode === 'create' ? 'Domain created' : 'Domain updated', domain.name);
+    toast.success(mode === 'create' ? t('domains.created') : t('domains.updated'), domain.name);
   };
 
   const toggleSsl = async (domain: Domain) => {
@@ -81,9 +88,9 @@ export function DomainsPage() {
     try {
       const res = await endpoints.patchDomain(domain.id, { ssl_enabled: next });
       setDomains((prev) => prev.map((d) => (d.id === domain.id ? res.domain : d)));
-      toast.success(next ? 'SSL enabled' : 'SSL disabled', domain.name);
+      toast.success(next ? t('domains.sslOn') : t('domains.sslOff'), domain.name);
     } catch (err) {
-      toast.error('Could not update SSL', errorMessage(err));
+      toast.error(t('domains.sslFailed'), errorMessage(err));
     } finally {
       setTogglingId(null);
     }
@@ -95,10 +102,10 @@ export function DomainsPage() {
     try {
       await endpoints.deleteDomain(pendingDelete.id);
       setDomains((prev) => prev.filter((d) => d.id !== pendingDelete.id));
-      toast.success('Domain deleted', pendingDelete.name);
+      toast.success(t('domains.deleted'), pendingDelete.name);
       setPendingDelete(null);
     } catch (err) {
-      toast.error('Could not delete domain', errorMessage(err));
+      toast.error(t('domains.deleteFailed'), errorMessage(err));
     } finally {
       setDeleting(false);
     }
@@ -108,9 +115,9 @@ export function DomainsPage() {
     <>
       <div className="page-head">
         <div>
-          <h1 className="page-head__title">Domains</h1>
+          <h1 className="page-head__title">{t('domains.title')}</h1>
           <p className="page-head__desc">
-            {domains.length} virtual host{domains.length === 1 ? '' : 's'} configured on this node.
+            {t(domains.length === 1 ? 'domains.desc' : 'domains.desc_plural', { count: domains.length })}
           </p>
         </div>
         <div className="page-head__actions">
@@ -119,22 +126,22 @@ export function DomainsPage() {
               <Icon name="search" size={15} />
             </span>
             <label className="sr-only" htmlFor="domain-search">
-              Search domains
+              {t('domains.searchLabel')}
             </label>
             <input
               id="domain-search"
               className="input"
               type="search"
-              placeholder="Search domains…"
+              placeholder={t('domains.search')}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
           </div>
           <Button icon={<Icon name="refresh" size={14} />} onClick={() => void load()} loading={loading}>
-            Refresh
+            {t('common.refresh')}
           </Button>
           <Button variant="primary" icon={<Icon name="plus" size={15} />} onClick={openCreate}>
-            Add domain
+            {t('domains.add')}
           </Button>
         </div>
       </div>
@@ -153,13 +160,13 @@ export function DomainsPage() {
           <Table caption="Configured domains">
             <THead>
               <tr>
-                <Th>Domain</Th>
-                <Th>Document root</Th>
-                <Th>PHP</Th>
-                <Th>SSL</Th>
-                <Th>Status</Th>
-                <Th>Created</Th>
-                <Th className="cell-right">Actions</Th>
+                <Th>{t('domains.col.domain')}</Th>
+                <Th>{t('domains.col.root')}</Th>
+                <Th>{t('domains.col.php')}</Th>
+                <Th>{t('domains.col.ssl')}</Th>
+                <Th>{t('domains.col.status')}</Th>
+                <Th>{t('domains.col.created')}</Th>
+                <Th className="cell-right">{t('common.actions')}</Th>
               </tr>
             </THead>
             <TBody>
@@ -168,17 +175,17 @@ export function DomainsPage() {
                   <EmptyState
                     icon="domains"
                     title={
-                      loading ? 'Loading domains…' : query ? 'No domains match your search' : 'No domains yet'
+                      loading
+                        ? t('domains.loading')
+                        : query
+                          ? t('domains.emptySearch')
+                          : t('domains.empty')
                     }
-                    description={
-                      query
-                        ? 'Try a different name, path or PHP version.'
-                        : 'Add your first virtual host to start serving traffic.'
-                    }
+                    description={query ? t('domains.emptySearchDesc') : t('domains.emptyDesc')}
                     action={
                       !query && !loading ? (
                         <Button variant="primary" icon={<Icon name="plus" size={15} />} onClick={openCreate}>
-                          Add domain
+                          {t('domains.add')}
                         </Button>
                       ) : undefined
                     }
@@ -225,10 +232,16 @@ export function DomainsPage() {
                     </Td>
                     <Td>
                       <div className="table__actions">
-                        <IconButton label={`Edit ${domain.name}`} onClick={() => openEdit(domain)}>
+                        <IconButton
+                          label={`${t('domains.vhost')} — ${domain.name}`}
+                          onClick={() => setVhostDomain(domain)}
+                        >
+                          <Icon name="code" size={15} />
+                        </IconButton>
+                        <IconButton label={`${t('common.edit')} ${domain.name}`} onClick={() => openEdit(domain)}>
                           <Icon name="edit" size={15} />
                         </IconButton>
-                        <IconButton label={`Delete ${domain.name}`} onClick={() => setPendingDelete(domain)}>
+                        <IconButton label={`${t('common.delete')} ${domain.name}`} onClick={() => setPendingDelete(domain)}>
                           <Icon name="trash" size={15} />
                         </IconButton>
                       </div>
@@ -251,6 +264,13 @@ export function DomainsPage() {
         onSaved={onSaved}
       />
 
+      <VHostModal
+        open={vhostDomain !== null}
+        domain={vhostDomain}
+        canApply={canApply}
+        onClose={() => setVhostDomain(null)}
+      />
+
       <Modal
         open={pendingDelete !== null}
         size="sm"
@@ -261,10 +281,10 @@ export function DomainsPage() {
         footer={
           <>
             <Button onClick={() => setPendingDelete(null)} disabled={deleting}>
-              Cancel
+              {t('common.cancel')}
             </Button>
             <Button variant="danger" onClick={() => void confirmDelete()} loading={deleting}>
-              Delete domain
+              {t('common.delete')}
             </Button>
           </>
         }

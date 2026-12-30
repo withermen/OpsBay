@@ -17,6 +17,7 @@ import (
 	"github.com/opsbay/opsbay/internal/domain"
 	"github.com/opsbay/opsbay/internal/service"
 	"github.com/opsbay/opsbay/internal/sysagent"
+	"github.com/opsbay/opsbay/internal/webserver"
 )
 
 // Server holds HTTP handlers and their dependencies.
@@ -28,6 +29,7 @@ type Server struct {
 	webFS fs.FS
 	hub   *metricsHub
 	procs *sysagent.ProcessCollector
+	web   *webserver.Manager
 }
 
 // NewServer constructs the HTTP server, optionally loading the built frontend.
@@ -39,6 +41,13 @@ func NewServer(cfg config.Config, svc *service.Service, agent *sysagent.Agent, l
 		log:   log,
 		hub:   newMetricsHub(),
 		procs: sysagent.NewProcessCollector(),
+		web: webserver.NewManager(webserver.ManagerOptions{
+			ReloadEnabled: cfg.WebServer.ReloadEnabled,
+			NginxBin:      cfg.WebServer.NginxBin,
+			CaddyBin:      cfg.WebServer.CaddyBin,
+			NginxSitesDir: cfg.WebServer.NginxSitesDir,
+			CaddySitesDir: cfg.WebServer.CaddySitesDir,
+		}),
 	}
 	// Resolve the web root relative to the working directory.
 	if cfg.WebDir != "" {
@@ -74,6 +83,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/domains/{id}", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleDeleteDomain))
 
 	mux.HandleFunc("GET /api/v1/audit", s.requireAuth(s.handleListAudit))
+
+	// Web server config generator (nginx / caddy vhost rendering + validation)
+	mux.HandleFunc("GET /api/v1/domains/{id}/vhost", s.requireAuth(s.handleDomainVHost))
+	mux.HandleFunc("POST /api/v1/domains/{id}/vhost/apply", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleApplyDomainVHost))
+	mux.HandleFunc("GET /api/v1/webserver/status", s.requireAuth(s.handleWebserverStatus))
 
 	// Live telemetry WebSocket (authenticates via ?token=, header or cookie).
 	mux.HandleFunc("GET /api/v1/ws/metrics", s.handleMetricsWS)

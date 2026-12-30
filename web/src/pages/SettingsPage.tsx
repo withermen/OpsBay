@@ -3,6 +3,7 @@ import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
 import { Switch } from '../components/Field';
 import { Icon } from '../components/Icon';
+import { LANGUAGES, useI18n, type Lang } from '../lib/i18n';
 import { useAuth } from '../state/auth';
 import { useTheme } from '../state/theme';
 import { initials } from '../lib/format';
@@ -10,6 +11,7 @@ import { initials } from '../lib/format';
 export function SettingsPage() {
   const { user, logout, token } = useAuth();
   const { theme, setTheme } = useTheme();
+  const { t, lang, setLang } = useI18n();
 
   const apiBase = API_BASE || window.location.origin;
   const apiEndpoint = `${apiBase}${API_PREFIX}`;
@@ -18,8 +20,8 @@ export function SettingsPage() {
     <>
       <div className="page-head">
         <div>
-          <h1 className="page-head__title">Settings</h1>
-          <p className="page-head__desc">Session details, API endpoint and appearance preferences.</p>
+          <h1 className="page-head__title">{t('settings.title')}</h1>
+          <p className="page-head__desc">{t('settings.desc')}</p>
         </div>
       </div>
 
@@ -28,7 +30,7 @@ export function SettingsPage() {
           <section className="card" aria-labelledby="account-title">
             <div className="card__head">
               <h2 className="card__title" id="account-title">
-                Account
+                {t('settings.account')}
               </h2>
               <Badge tone={user?.role === 'admin' ? 'danger' : 'info'}>{user?.role ?? 'guest'}</Badge>
             </div>
@@ -60,7 +62,7 @@ export function SettingsPage() {
 
               <div style={{ marginTop: 18 }}>
                 <Button variant="danger" icon={<Icon name="logout" size={15} />} onClick={() => void logout()}>
-                  Sign out
+                  {t('nav.signOut')}
                 </Button>
               </div>
             </div>
@@ -102,9 +104,9 @@ export function SettingsPage() {
           <section className="card" aria-labelledby="appearance-title">
             <div className="card__head">
               <h2 className="card__title" id="appearance-title">
-                Appearance
+                {t('settings.appearance')}
               </h2>
-              <span className="card__hint">saved locally</span>
+              <span className="card__hint">{t('settings.appearanceHint')}</span>
             </div>
             <div className="card__body">
               <div className="field">
@@ -112,11 +114,9 @@ export function SettingsPage() {
                   id="theme-switch"
                   checked={theme === 'light'}
                   onChange={(checked) => setTheme(checked ? 'light' : 'dark')}
-                  label={theme === 'light' ? 'Light theme' : 'Dark theme'}
+                  label={theme === 'light' ? t('settings.theme.light') : t('settings.theme.dark')}
                 />
-                <span className="field__hint">
-                  Persisted in <code>localStorage[&quot;opsbay_theme&quot;]</code>. Dark is the default.
-                </span>
+                <span className="field__hint">{t('settings.theme.hint')}</span>
               </div>
 
               <div className="inline-actions" style={{ marginTop: 16 }}>
@@ -126,7 +126,7 @@ export function SettingsPage() {
                   onClick={() => setTheme('dark')}
                   disabled={theme === 'dark'}
                 >
-                  Dark
+                  {t('settings.dark')}
                 </Button>
                 <Button
                   size="sm"
@@ -134,8 +134,28 @@ export function SettingsPage() {
                   onClick={() => setTheme('light')}
                   disabled={theme === 'light'}
                 >
-                  Light
+                  {t('settings.light')}
                 </Button>
+              </div>
+
+              <hr className="card__rule" />
+
+              <div className="field">
+                <span className="field__label">{t('settings.language')}</span>
+                <div className="seg" role="group" aria-label={t('settings.language')}>
+                  {LANGUAGES.map((option) => (
+                    <button
+                      key={option.code}
+                      type="button"
+                      className={`seg__btn${lang === option.code ? ' is-active' : ''}`}
+                      aria-pressed={lang === option.code}
+                      onClick={() => setLang(option.code as Lang)}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="field__hint">{t('settings.languageHint')}</span>
               </div>
             </div>
           </section>
@@ -143,7 +163,7 @@ export function SettingsPage() {
           <section className="card" aria-labelledby="about-title">
             <div className="card__head">
               <h2 className="card__title" id="about-title">
-                About
+                {t('settings.about')}
               </h2>
             </div>
             <div className="card__body">

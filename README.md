@@ -9,8 +9,8 @@ Built as a single Go binary that serves both the REST API and the React control 
 │  OpsBay  (single binary on 0.0.0.0:2082)                     │
 │                                                              │
 │  /            → React + TS + Vite SPA (web/dist)             │
-│  /api/v1/*    → REST API (auth, domains, metrics, audit,     │
-│                 users, processes)                            │
+│  /api/v1/*    → REST API (auth, domains, vhost generator,    │
+│                 metrics, audit, users, processes)            │
 │  /api/v1/ws/metrics → live telemetry WebSocket stream        │
 │  /health      → liveness/readiness probe                     │
 │                                                              │
@@ -26,6 +26,19 @@ Built as a single Go binary that serves both the REST API and the React control 
 │  internal/config     env-driven configuration                │
 └──────────────────────────────────────────────────────────────┘
 ```
+
+## Features
+
+- **Web server config generator** — renders Nginx or Caddy virtual-host configs from a
+  domain record (`GET /api/v1/domains/{id}/vhost`), with a structural validator and a
+  safe reload hook (`GET /api/v1/webserver/status`). Dry-run by default: OpsBay never
+  writes to or reloads a real web server unless `OPSBAY_WEBSERVER_RELOAD_ENABLED=true`.
+  See [`docs/VHOST_TEMPLATES.md`](docs/VHOST_TEMPLATES.md).
+- Domain management with hostname / document-root / PHP-version validation.
+- Live host telemetry (CPU, memory, disk, network) over a WebSocket stream.
+- `/proc`-backed process explorer with sorting and filtering.
+- RBAC (`admin` / `operator` / `viewer`), JWT sessions with real revocation, audit trail.
+- Dual repository layer: PostgreSQL or an in-memory store for previews and CI.
 
 ## Quick start
 
@@ -75,6 +88,11 @@ store so the panel always boots — useful for previews, CI and tests.
 | `OPSBAY_ADMIN_PASSWORD` | `opsbay` | Seeded admin password |
 | `OPSBAY_WEB_DIR` | `web/dist` | Built frontend directory |
 | `OPSBAY_METRICS_INTERVAL_SECONDS` | `5` | Telemetry sampling interval |
+| `OPSBAY_WEBSERVER_RELOAD_ENABLED` | `false` | Allow writing vhost configs and reloading the real web server. Off = dry-run only |
+| `OPSBAY_NGINX_BIN` | `nginx` | Nginx binary name or absolute path |
+| `OPSBAY_CADDY_BIN` | `caddy` | Caddy binary name or absolute path |
+| `OPSBAY_NGINX_SITES_DIR` | `/etc/nginx/conf.d` | Nginx vhost drop-in directory |
+| `OPSBAY_CADDY_SITES_DIR` | `/etc/caddy/sites` | Caddy site directory |
 
 ## API
 
@@ -91,6 +109,9 @@ See [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md). Summary:
 | `GET` | `/api/v1/ws/metrics` (WebSocket, `?token=`) | any authenticated |
 | `GET` | `/api/v1/processes` (process explorer) | any authenticated |
 | `GET` | `/api/v1/domains`, `/api/v1/domains/{id}` | any authenticated |
+| `GET` | `/api/v1/domains/{id}/vhost` (nginx/caddy config generator) | any authenticated |
+| `POST` | `/api/v1/domains/{id}/vhost/apply` (install + reload, dry-run by default) | `admin`, `operator` |
+| `GET` | `/api/v1/webserver/status` | any authenticated |
 | `POST`/`PATCH`/`DELETE` | `/api/v1/domains[/{id}]` | `admin`, `operator` |
 | `GET` | `/api/v1/audit` | any authenticated |
 | `GET`/`POST` | `/api/v1/users` | `admin` only |
@@ -114,6 +135,9 @@ Auth: `Authorization: Bearer <jwt>` (an `opsbay_session` HttpOnly cookie is also
 - Input validation: hostname regex, absolute + traversal-free document roots, PHP version, roles.
 - Security headers (`nosniff`, `X-Frame-Options: DENY`, referrer policy, permissions policy).
 - No shell interpolation anywhere; the system agent reads `/proc` and `/sys` directly.
+- Generated web server configs are validated before rendering (domain, document root,
+  aliases, proxy URL, body size) and rejected if they contain config-injection
+  characters; reload is dry-run unless explicitly enabled.
 - Audit trail for logins, failures, domain and user mutations.
 
 ## Development
@@ -132,5 +156,9 @@ Day 1 ships the platform core: Go API server, layered architecture, dual reposit
 telemetry stream with real-time dashboard charts, a `/proc`-backed process explorer and the
 React control panel.
 
-Next milestones: Nginx/Caddy vhost generator, SSL/ACME manager, file manager, database manager,
-cron manager, firewall manager, backups, Docker app store, DNS zone editor and 2FA.
+The Nginx/Caddy vhost generator landed next: `GET /api/v1/domains/{id}/vhost` renders a
+validated virtual-host config and `GET /api/v1/webserver/status` reports what OpsBay can
+see on the host.
+
+Remaining milestones: SSL/ACME manager, file manager, database manager, cron manager,
+firewall manager, backups, Docker app store, DNS zone editor and 2FA.

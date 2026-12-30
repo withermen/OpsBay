@@ -4,6 +4,7 @@ import { errorMessage } from '../api/client';
 import { Button } from '../components/Button';
 import { Field, TextInput } from '../components/Field';
 import { Icon } from '../components/Icon';
+import { LanguageSwitch, useI18n } from '../lib/i18n';
 import { useAuth } from '../state/auth';
 
 interface LocationState {
@@ -12,6 +13,7 @@ interface LocationState {
 
 export function LoginPage() {
   const { status, login } = useAuth();
+  const { t } = useI18n();
   const location = useLocation();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -29,7 +31,7 @@ export function LoginPage() {
     setError(null);
 
     if (!username.trim() || !password) {
-      setError('Enter both a username and a password.');
+      setError(t('login.missing'));
       return;
     }
 
@@ -37,7 +39,7 @@ export function LoginPage() {
     try {
       await login(username, password);
     } catch (err) {
-      setError(errorMessage(err, 'Sign in failed. Check your credentials.'));
+      setError(errorMessage(err, t('login.failed')));
       setSubmitting(false);
     }
   };
@@ -50,8 +52,11 @@ export function LoginPage() {
             OB
           </span>
           <span>
-            <span className="login__title">OpsBay</span>
-            <span className="login__subtitle">Server Control Panel</span>
+            <span className="login__title">{t('login.title')}</span>
+            <span className="login__subtitle">{t('login.subtitle')}</span>
+          </span>
+          <span className="login__lang">
+            <LanguageSwitch />
           </span>
         </div>
 
@@ -65,7 +70,7 @@ export function LoginPage() {
             </div>
           ) : null}
 
-          <Field label="Username" htmlFor="login-username">
+          <Field label={t('login.username')} htmlFor="login-username">
             <TextInput
               id="login-username"
               name="username"
@@ -81,7 +86,7 @@ export function LoginPage() {
             />
           </Field>
 
-          <Field label="Password" htmlFor="login-password">
+          <Field label={t('login.password')} htmlFor="login-password">
             <TextInput
               id="login-password"
               name="password"
@@ -96,12 +101,12 @@ export function LoginPage() {
           </Field>
 
           <Button type="submit" variant="primary" block loading={submitting}>
-            {submitting ? 'Signing in…' : 'Sign in'}
+            {submitting ? t('login.signingIn') : t('login.signIn')}
           </Button>
         </form>
 
         <p className="login__hint">
-          default: <code>admin</code> / <code>opsbay</code>
+          {t('login.hint')} <code>admin</code> / <code>opsbay</code>
         </p>
       </div>
     </div>

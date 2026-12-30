@@ -7,6 +7,7 @@ import { EmptyState } from '../components/EmptyState';
 import { Icon } from '../components/Icon';
 import { Table, TBody, Td, Th, THead, TableMessageRow } from '../components/Table';
 import { formatDateTime, formatRelative } from '../lib/format';
+import { useI18n } from '../lib/i18n';
 
 const LIMITS = [25, 50, 100];
 
@@ -19,6 +20,7 @@ function actionTone(action: string): 'success' | 'danger' | 'info' | 'warning' |
 }
 
 export function AuditPage() {
+  const { t } = useI18n();
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [total, setTotal] = useState(0);
   const [limit, setLimit] = useState(50);
@@ -50,7 +52,7 @@ export function AuditPage() {
     <>
       <div className="page-head">
         <div>
-          <h1 className="page-head__title">Audit log</h1>
+          <h1 className="page-head__title">{t('audit.title')}</h1>
           <p className="page-head__desc">
             Showing {events.length} of {total} recorded event{total === 1 ? '' : 's'}, newest first.
           </p>
@@ -91,11 +93,11 @@ export function AuditPage() {
           <Table caption="Audit events">
             <THead>
               <tr>
-                <Th>Action</Th>
-                <Th>Actor</Th>
-                <Th>Target</Th>
-                <Th>IP</Th>
-                <Th>When</Th>
+                <Th>{t('audit.col.action')}</Th>
+                <Th>{t('audit.col.actor')}</Th>
+                <Th>{t('audit.col.target')}</Th>
+                <Th>{t('audit.col.ip')}</Th>
+                <Th>{t('audit.col.time')}</Th>
               </tr>
             </THead>
             <TBody>
