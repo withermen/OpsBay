@@ -7,6 +7,7 @@ import { LANGUAGES, useI18n, type Lang } from '../lib/i18n';
 import { useAuth } from '../state/auth';
 import { useTheme } from '../state/theme';
 import { initials } from '../lib/format';
+import { TwoFactorCard } from '../components/TwoFactorCard';
 
 export function SettingsPage() {
   const { user, logout, token } = useAuth();
@@ -67,6 +68,8 @@ export function SettingsPage() {
               </div>
             </div>
           </section>
+
+          <TwoFactorCard />
 
           <section className="card" aria-labelledby="api-title">
             <div className="card__head">

@@ -15,6 +15,9 @@ type UserRepository interface {
 	GetByID(ctx context.Context, id string) (*domain.User, error)
 	GetByUsername(ctx context.Context, username string) (*domain.User, error)
 	List(ctx context.Context) ([]domain.User, error)
+	// Update persists mutable account fields (role, email, password hash and
+	// the two-factor authentication state).
+	Update(ctx context.Context, u *domain.User) error
 	Count(ctx context.Context) (int, error)
 }
 
@@ -29,10 +32,41 @@ type DomainRepository interface {
 	Count(ctx context.Context) (int, error)
 }
 
+// AuditFilter narrows an audit-log query. Zero values mean "no restriction".
+type AuditFilter struct {
+	// Actor matches the actor exactly (case-insensitive).
+	Actor string
+	// Action matches an action prefix (e.g. "domain." matches "domain.create").
+	Action string
+	// Q is a case-insensitive substring match across actor/action/target/ip.
+	Q string
+	// Limit caps the number of returned rows (default 50, max 500).
+	Limit int
+	// Offset skips the first N matching rows (for pagination).
+	Offset int
+}
+
 // AuditRepository persists audit log entries.
 type AuditRepository interface {
 	Create(ctx context.Context, e *domain.AuditEvent) error
-	List(ctx context.Context, limit int) ([]domain.AuditEvent, error)
+	List(ctx context.Context, filter AuditFilter) ([]domain.AuditEvent, error)
+	// Count returns the number of events matching the filter's predicates
+	// (Limit/Offset are ignored).
+	Count(ctx context.Context, filter AuditFilter) (int, error)
+}
+
+// APIKeyRepository persists programmatic API keys.
+type APIKeyRepository interface {
+	Create(ctx context.Context, k *domain.APIKey) error
+	GetByID(ctx context.Context, id string) (*domain.APIKey, error)
+	GetByHash(ctx context.Context, hash string) (*domain.APIKey, error)
+	List(ctx context.Context) ([]domain.APIKey, error)
+	// ListByUser restricts the listing to keys owned by one account.
+	ListByUser(ctx context.Context, userID string) ([]domain.APIKey, error)
+	// Touch records the last time a key authenticated a request.
+	Touch(ctx context.Context, id string, at time.Time) error
+	// Revoke marks a key as revoked.
+	Revoke(ctx context.Context, id string, at time.Time) error
 	Count(ctx context.Context) (int, error)
 }
 
@@ -76,6 +110,7 @@ type Store interface {
 	Sessions() SessionRepository
 	Metrics() MetricsRepository
 	Certificates() CertificateRepository
+	APIKeys() APIKeyRepository
 	// Ping verifies backend connectivity (used by readiness probes).
 	Ping(ctx context.Context) error
 	// Close releases backend resources.

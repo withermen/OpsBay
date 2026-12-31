@@ -54,17 +54,33 @@ func (s *Service) RecordAudit(ctx context.Context, actor, action, target, ip str
 
 // ListAudit returns audit events newest-first.
 func (s *Service) ListAudit(ctx context.Context, limit int) ([]domain.AuditEvent, int, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	if limit > 500 {
-		limit = 500
-	}
-	items, err := s.store.Audit().List(ctx, limit)
+	items, total, err := s.QueryAudit(ctx, repository.AuditFilter{Limit: limit})
 	if err != nil {
 		return nil, 0, err
 	}
-	total, err := s.store.Audit().Count(ctx)
+	return items, total, nil
+}
+
+// QueryAudit lists audit events matching a filter. The returned total is the
+// number of events matching the filter predicates (ignoring limit/offset).
+func (s *Service) QueryAudit(ctx context.Context, filter repository.AuditFilter) ([]domain.AuditEvent, int, error) {
+	filter.Actor = strings.TrimSpace(filter.Actor)
+	filter.Action = strings.TrimSpace(filter.Action)
+	filter.Q = strings.TrimSpace(filter.Q)
+	if filter.Limit <= 0 {
+		filter.Limit = 50
+	}
+	if filter.Limit > 500 {
+		filter.Limit = 500
+	}
+	if filter.Offset < 0 {
+		filter.Offset = 0
+	}
+	items, err := s.store.Audit().List(ctx, filter)
+	if err != nil {
+		return nil, 0, err
+	}
+	total, err := s.store.Audit().Count(ctx, filter)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -123,7 +139,16 @@ func (s *Service) EnsureAdmin(ctx context.Context, username, password string) er
 }
 
 // Login verifies credentials and issues a signed session token.
+//
+// When the account has two-factor authentication enabled, totp must carry a
+// valid 6-digit authenticator code (or a single-use recovery code). A missing
+// code yields ErrTOTPRequired so the UI can prompt for it.
 func (s *Service) Login(ctx context.Context, username, password, ip string) (*LoginResult, error) {
+	return s.LoginWithTOTP(ctx, username, password, "", ip)
+}
+
+// LoginWithTOTP verifies credentials plus an optional second factor.
+func (s *Service) LoginWithTOTP(ctx context.Context, username, password, totp, ip string) (*LoginResult, error) {
 	u, err := s.store.Users().GetByUsername(ctx, strings.TrimSpace(username))
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
@@ -135,6 +160,20 @@ func (s *Service) Login(ctx context.Context, username, password, ip string) (*Lo
 	if err != nil || !ok {
 		s.RecordAudit(ctx, u.Username, "auth.login_failed", u.Username, ip)
 		return nil, ErrInvalidCredentials
+	}
+	if u.TOTPEnabled {
+		if strings.TrimSpace(totp) == "" {
+			s.RecordAudit(ctx, u.Username, "auth.2fa.required", u.Username, ip)
+			return nil, ErrTOTPRequired
+		}
+		passed, verr := s.verifySecondFactor(ctx, u, totp)
+		if verr != nil {
+			return nil, verr
+		}
+		if !passed {
+			s.RecordAudit(ctx, u.Username, "auth.2fa.failed", u.Username, ip)
+			return nil, ErrInvalidTOTP
+		}
 	}
 	sessionID := newID("s")
 	now := s.now().UTC()
@@ -157,7 +196,12 @@ func (s *Service) Login(ctx context.Context, username, password, ip string) (*Lo
 }
 
 // Authenticate validates a bearer token and returns the active user.
+//
+// Both session JWTs and programmatic API keys (opsbay_ak_...) are accepted.
 func (s *Service) Authenticate(ctx context.Context, raw string) (*domain.User, *auth.Claims, error) {
+	if auth.IsAPIKey(raw) {
+		return s.authenticateAPIKey(ctx, raw)
+	}
 	claims, err := s.tokens.Parse(raw)
 	if err != nil {
 		return nil, nil, auth.ErrInvalidToken

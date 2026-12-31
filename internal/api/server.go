@@ -94,7 +94,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/v1/domains/{id}", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleUpdateDomain))
 	mux.HandleFunc("DELETE /api/v1/domains/{id}", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleDeleteDomain))
 
-	mux.HandleFunc("GET /api/v1/audit", s.requireAuth(s.handleListAudit))
+	mux.HandleFunc("GET /api/v1/audit", s.requireAuth(s.handleQueryAudit))
+
+	// API keys (programmatic credentials)
+	mux.HandleFunc("GET /api/v1/api-keys", s.requireAuth(s.handleListAPIKeys))
+	mux.HandleFunc("POST /api/v1/api-keys", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleCreateAPIKey))
+	mux.HandleFunc("DELETE /api/v1/api-keys/{id}", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleRevokeAPIKey))
+
+	// Two-factor authentication (TOTP)
+	mux.HandleFunc("GET /api/v1/auth/2fa", s.requireAuth(s.handleTOTPStatus))
+	mux.HandleFunc("POST /api/v1/auth/2fa/setup", s.requireAuth(s.handleTOTPSetup))
+	mux.HandleFunc("POST /api/v1/auth/2fa/enable", s.requireAuth(s.handleTOTPEnable))
+	mux.HandleFunc("POST /api/v1/auth/2fa/disable", s.requireAuth(s.handleTOTPDisable))
 
 	// Web server config generator (nginx / caddy vhost rendering + validation)
 	mux.HandleFunc("GET /api/v1/domains/{id}/vhost", s.requireAuth(s.handleDomainVHost))
@@ -226,6 +237,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 type loginRequest struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
+	// TOTP is the optional 6-digit authenticator code (or a recovery code).
+	TOTP string `json:"totp"`
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -234,8 +247,16 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_body", "malformed JSON body")
 		return
 	}
-	res, err := s.svc.Login(r.Context(), req.Username, req.Password, clientIP(r))
+	res, err := s.svc.LoginWithTOTP(r.Context(), req.Username, req.Password, totpFromBody(req.TOTP), clientIP(r))
 	if err != nil {
+		if errors.Is(err, service.ErrTOTPRequired) {
+			writeError(w, http.StatusUnauthorized, "totp_required", "two-factor authentication code required")
+			return
+		}
+		if errors.Is(err, service.ErrInvalidTOTP) {
+			writeError(w, http.StatusUnauthorized, "invalid_totp", "invalid or expired authentication code")
+			return
+		}
 		writeDomainError(w, err)
 		return
 	}
@@ -302,6 +323,11 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	apiKeyCount, err := s.svc.CountAPIKeys(ctx)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"host":    s.agent.HostInfo(),
 		"metrics": s.agent.Sample(),
@@ -310,6 +336,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 			"users":        len(users),
 			"audit_events": auditTotal,
 			"certificates": certSummary.Total,
+			"api_keys":     apiKeyCount,
 		},
 		"certificates": certSummary,
 		"recent_audit": audit,
@@ -407,16 +434,6 @@ func (s *Server) handleListProcesses(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---- handlers: audit ----
-
-func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
-	limit := queryInt(r, "limit", 50, 1, 500)
-	items, total, err := s.svc.ListAudit(r.Context(), limit)
-	if err != nil {
-		writeDomainError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
-}
 
 // ---- handlers: users ----
 

@@ -2,7 +2,9 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidateHostname(t *testing.T) {
@@ -88,5 +90,47 @@ func TestValidateDomainStatus(t *testing.T) {
 	}
 	if err := ValidateDomainStatus("deleted"); err == nil {
 		t.Error("expected error for unknown status")
+	}
+}
+
+func TestValidateAPIKeyName(t *testing.T) {
+	if err := ValidateAPIKeyName("ci-deploy"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := ValidateAPIKeyName("  padded  "); err != nil {
+		t.Fatalf("expected trimmed name to be valid: %v", err)
+	}
+	for _, bad := range []string{"", "   ", strings.Repeat("x", 65), "bad\nname", "ctrl\x7f"} {
+		if err := ValidateAPIKeyName(bad); !errors.Is(err, ErrInvalid) {
+			t.Errorf("expected ErrInvalid for %q, got %v", bad, err)
+		}
+	}
+}
+
+func TestAPIKeyRefresh(t *testing.T) {
+	now := time.Now().UTC()
+	future := now.Add(time.Hour)
+	past := now.Add(-time.Hour)
+
+	k := APIKey{}
+	k.Refresh(now)
+	if !k.Active {
+		t.Fatal("expected a fresh key to be active")
+	}
+	k.ExpiresAt = &future
+	k.Refresh(now)
+	if !k.Active {
+		t.Fatal("expected a key expiring later to be active")
+	}
+	k.ExpiresAt = &past
+	k.Refresh(now)
+	if k.Active {
+		t.Fatal("expected an expired key to be inactive")
+	}
+	k.ExpiresAt = &future
+	k.RevokedAt = &past
+	k.Refresh(now)
+	if k.Active {
+		t.Fatal("expected a revoked key to be inactive")
 	}
 }

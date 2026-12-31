@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -49,8 +50,9 @@ func (s *PostgresStore) Metrics() MetricsRepository  { return &pgMetrics{s.pool}
 func (s *PostgresStore) Certificates() CertificateRepository {
 	return &pgCertificates{s.pool}
 }
-func (s *PostgresStore) Kind() string { return "postgres" }
-func (s *PostgresStore) Close() error { s.pool.Close(); return nil }
+func (s *PostgresStore) APIKeys() APIKeyRepository { return &pgAPIKeys{s.pool} }
+func (s *PostgresStore) Kind() string              { return "postgres" }
+func (s *PostgresStore) Close() error              { s.pool.Close(); return nil }
 
 func (s *PostgresStore) Ping(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -84,43 +86,65 @@ func mapPGError(err error) error {
 
 type pgUsers struct{ pool *pgxpool.Pool }
 
-func (r *pgUsers) Create(ctx context.Context, u *domain.User) error {
-	const q = `INSERT INTO users (id, username, email, password_hash, role, created_at, updated_at)
-	           VALUES ($1,$2,$3,$4,$5,$6,$7)`
-	_, err := r.pool.Exec(ctx, q, u.ID, u.Username, u.Email, u.PasswordHash, u.Role, u.CreatedAt, u.UpdatedAt)
-	return mapPGError(err)
-}
+// userColumns is the canonical projection for the users table.
+const userColumns = `id, username, email, password_hash, role, created_at, updated_at,
+	totp_enabled, totp_secret, totp_pending_secret, recovery_code_hashes`
 
-func (r *pgUsers) GetByID(ctx context.Context, id string) (*domain.User, error) {
-	return r.scanOne(ctx, `SELECT id, username, email, password_hash, role, created_at, updated_at FROM users WHERE id=$1`, id)
-}
-
-func (r *pgUsers) GetByUsername(ctx context.Context, username string) (*domain.User, error) {
-	return r.scanOne(ctx, `SELECT id, username, email, password_hash, role, created_at, updated_at FROM users WHERE lower(username)=lower($1)`, username)
-}
-
-func (r *pgUsers) scanOne(ctx context.Context, q string, args ...any) (*domain.User, error) {
+func scanUser(row pgx.Row) (*domain.User, error) {
 	var u domain.User
-	err := r.pool.QueryRow(ctx, q, args...).Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt, &u.UpdatedAt)
+	err := row.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt, &u.UpdatedAt,
+		&u.TOTPEnabled, &u.TOTPSecret, &u.TOTPPendingSecret, &u.RecoveryCodeHashes)
 	if err != nil {
 		return nil, mapPGError(err)
 	}
 	return &u, nil
 }
 
+func (r *pgUsers) Create(ctx context.Context, u *domain.User) error {
+	const q = `INSERT INTO users (id, username, email, password_hash, role, created_at, updated_at,
+	                             totp_enabled, totp_secret, totp_pending_secret, recovery_code_hashes)
+	           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`
+	_, err := r.pool.Exec(ctx, q, u.ID, u.Username, u.Email, u.PasswordHash, u.Role, u.CreatedAt, u.UpdatedAt,
+		u.TOTPEnabled, u.TOTPSecret, u.TOTPPendingSecret, u.RecoveryCodeHashes)
+	return mapPGError(err)
+}
+
+func (r *pgUsers) Update(ctx context.Context, u *domain.User) error {
+	const q = `UPDATE users SET username=$2, email=$3, password_hash=$4, role=$5, updated_at=$6,
+	               totp_enabled=$7, totp_secret=$8, totp_pending_secret=$9, recovery_code_hashes=$10
+	           WHERE id=$1`
+	tag, err := r.pool.Exec(ctx, q, u.ID, u.Username, u.Email, u.PasswordHash, u.Role, u.UpdatedAt,
+		u.TOTPEnabled, u.TOTPSecret, u.TOTPPendingSecret, u.RecoveryCodeHashes)
+	if err != nil {
+		return mapPGError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (r *pgUsers) GetByID(ctx context.Context, id string) (*domain.User, error) {
+	return scanUser(r.pool.QueryRow(ctx, `SELECT `+userColumns+` FROM users WHERE id=$1`, id))
+}
+
+func (r *pgUsers) GetByUsername(ctx context.Context, username string) (*domain.User, error) {
+	return scanUser(r.pool.QueryRow(ctx, `SELECT `+userColumns+` FROM users WHERE lower(username)=lower($1)`, username))
+}
+
 func (r *pgUsers) List(ctx context.Context) ([]domain.User, error) {
-	rows, err := r.pool.Query(ctx, `SELECT id, username, email, password_hash, role, created_at, updated_at FROM users ORDER BY created_at ASC`)
+	rows, err := r.pool.Query(ctx, `SELECT `+userColumns+` FROM users ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, mapPGError(err)
 	}
 	defer rows.Close()
 	out := make([]domain.User, 0, 8)
 	for rows.Next() {
-		var u domain.User
-		if err := rows.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt, &u.UpdatedAt); err != nil {
-			return nil, mapPGError(err)
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, u)
+		out = append(out, *u)
 	}
 	return out, mapPGError(rows.Err())
 }
@@ -215,11 +239,51 @@ func (r *pgAudit) Create(ctx context.Context, e *domain.AuditEvent) error {
 	return mapPGError(err)
 }
 
-func (r *pgAudit) List(ctx context.Context, limit int) ([]domain.AuditEvent, error) {
+// auditWhere builds the shared WHERE clause for audit queries.
+func auditWhere(f AuditFilter) (string, []any) {
+	clauses := make([]string, 0, 3)
+	args := make([]any, 0, 3)
+	add := func(clause string, val any) {
+		args = append(args, val)
+		clauses = append(clauses, fmt.Sprintf(clause, len(args)))
+	}
+	if f.Actor != "" {
+		add("lower(actor) = lower($%d)", f.Actor)
+	}
+	if f.Action != "" {
+		add("action ILIKE $%d", escapeLike(f.Action)+"%")
+	}
+	if f.Q != "" {
+		args = append(args, "%"+escapeLike(f.Q)+"%")
+		n := len(args)
+		clauses = append(clauses, fmt.Sprintf(
+			"(actor ILIKE $%d OR action ILIKE $%d OR target ILIKE $%d OR ip ILIKE $%d)", n, n, n, n))
+	}
+	if len(clauses) == 0 {
+		return "", args
+	}
+	return " WHERE " + strings.Join(clauses, " AND "), args
+}
+
+// escapeLike escapes LIKE wildcards so user input matches literally.
+func escapeLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(s)
+}
+
+func (r *pgAudit) List(ctx context.Context, f AuditFilter) ([]domain.AuditEvent, error) {
+	limit := f.Limit
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	rows, err := r.pool.Query(ctx, `SELECT id, actor, action, target, ip, created_at FROM audit_events ORDER BY created_at DESC LIMIT $1`, limit)
+	offset := f.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	where, args := auditWhere(f)
+	args = append(args, limit, offset)
+	q := fmt.Sprintf(`SELECT id, actor, action, target, ip, created_at FROM audit_events%s
+	                  ORDER BY created_at DESC LIMIT $%d OFFSET $%d`, where, len(args)-1, len(args))
+	rows, err := r.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, mapPGError(err)
 	}
@@ -235,9 +299,93 @@ func (r *pgAudit) List(ctx context.Context, limit int) ([]domain.AuditEvent, err
 	return out, mapPGError(rows.Err())
 }
 
-func (r *pgAudit) Count(ctx context.Context) (int, error) {
+func (r *pgAudit) Count(ctx context.Context, f AuditFilter) (int, error) {
+	where, args := auditWhere(f)
 	var n int
-	err := r.pool.QueryRow(ctx, `SELECT count(*) FROM audit_events`).Scan(&n)
+	err := r.pool.QueryRow(ctx, `SELECT count(*) FROM audit_events`+where, args...).Scan(&n)
+	return n, mapPGError(err)
+}
+
+// ---- api keys ----
+
+type pgAPIKeys struct{ pool *pgxpool.Pool }
+
+const apiKeyColumns = `id, name, prefix, key_hash, user_id, username, role, created_at,
+	last_used_at, expires_at, revoked_at`
+
+func scanAPIKey(row pgx.Row) (*domain.APIKey, error) {
+	var k domain.APIKey
+	err := row.Scan(&k.ID, &k.Name, &k.Prefix, &k.KeyHash, &k.UserID, &k.Username, &k.Role,
+		&k.CreatedAt, &k.LastUsedAt, &k.ExpiresAt, &k.RevokedAt)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	return &k, nil
+}
+
+func (r *pgAPIKeys) Create(ctx context.Context, k *domain.APIKey) error {
+	const q = `INSERT INTO api_keys (` + apiKeyColumns + `)
+	           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`
+	_, err := r.pool.Exec(ctx, q, k.ID, k.Name, k.Prefix, k.KeyHash, k.UserID, k.Username, k.Role,
+		k.CreatedAt, k.LastUsedAt, k.ExpiresAt, k.RevokedAt)
+	return mapPGError(err)
+}
+
+func (r *pgAPIKeys) GetByID(ctx context.Context, id string) (*domain.APIKey, error) {
+	return scanAPIKey(r.pool.QueryRow(ctx, `SELECT `+apiKeyColumns+` FROM api_keys WHERE id=$1`, id))
+}
+
+func (r *pgAPIKeys) GetByHash(ctx context.Context, hash string) (*domain.APIKey, error) {
+	return scanAPIKey(r.pool.QueryRow(ctx, `SELECT `+apiKeyColumns+` FROM api_keys WHERE key_hash=$1`, hash))
+}
+
+func (r *pgAPIKeys) List(ctx context.Context) ([]domain.APIKey, error) {
+	return r.list(ctx, `SELECT `+apiKeyColumns+` FROM api_keys ORDER BY created_at DESC`)
+}
+
+func (r *pgAPIKeys) ListByUser(ctx context.Context, userID string) ([]domain.APIKey, error) {
+	return r.list(ctx, `SELECT `+apiKeyColumns+` FROM api_keys WHERE user_id=$1 ORDER BY created_at DESC`, userID)
+}
+
+func (r *pgAPIKeys) list(ctx context.Context, q string, args ...any) ([]domain.APIKey, error) {
+	rows, err := r.pool.Query(ctx, q, args...)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+	out := make([]domain.APIKey, 0, 8)
+	for rows.Next() {
+		k, err := scanAPIKey(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *k)
+	}
+	return out, mapPGError(rows.Err())
+}
+
+func (r *pgAPIKeys) Touch(ctx context.Context, id string, at time.Time) error {
+	_, err := r.pool.Exec(ctx, `UPDATE api_keys SET last_used_at=$2 WHERE id=$1`, id, at)
+	return mapPGError(err)
+}
+
+func (r *pgAPIKeys) Revoke(ctx context.Context, id string, at time.Time) error {
+	tag, err := r.pool.Exec(ctx, `UPDATE api_keys SET revoked_at=$2 WHERE id=$1 AND revoked_at IS NULL`, id, at)
+	if err != nil {
+		return mapPGError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		// Either missing or already revoked — distinguish for the caller.
+		if _, gerr := r.GetByID(ctx, id); gerr != nil {
+			return gerr
+		}
+	}
+	return nil
+}
+
+func (r *pgAPIKeys) Count(ctx context.Context) (int, error) {
+	var n int
+	err := r.pool.QueryRow(ctx, `SELECT count(*) FROM api_keys`).Scan(&n)
 	return n, mapPGError(err)
 }
 

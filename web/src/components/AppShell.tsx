@@ -16,6 +16,7 @@ interface NavEntry {
     | 'nav.certificates'
     | 'nav.processes'
     | 'nav.audit'
+    | 'nav.apiKeys'
     | 'nav.users'
     | 'nav.settings';
   icon: IconName;
@@ -30,6 +31,7 @@ const NAV: NavEntry[] = [
   { to: '/certificates', labelKey: 'nav.certificates', icon: 'lock' },
   { to: '/processes', labelKey: 'nav.processes', icon: 'processes' },
   { to: '/audit', labelKey: 'nav.audit', icon: 'audit' },
+  { to: '/api-keys', labelKey: 'nav.apiKeys', icon: 'key' },
   { to: '/users', labelKey: 'nav.users', icon: 'users', adminOnly: true },
   { to: '/settings', labelKey: 'nav.settings', icon: 'settings' },
 ];
@@ -40,6 +42,7 @@ const TITLES: Record<string, { title: I18nKey; subtitle: I18nKey }> = {
   '/files': { title: 'title.files', subtitle: 'title.files.sub' },
   '/processes': { title: 'title.processes', subtitle: 'title.processes.sub' },
   '/audit': { title: 'title.audit', subtitle: 'title.audit.sub' },
+  '/api-keys': { title: 'title.apiKeys', subtitle: 'title.apiKeys.sub' },
   '/users': { title: 'title.users', subtitle: 'title.users.sub' },
   '/settings': { title: 'title.settings', subtitle: 'title.settings.sub' },
 };

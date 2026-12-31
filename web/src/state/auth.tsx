@@ -18,7 +18,7 @@ interface AuthContextValue {
   token: string | null;
   user: User | null;
   isAdmin: boolean;
-  login: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string, totp?: string) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -73,8 +73,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [dropSession]);
 
-  const login = useCallback(async (username: string, password: string) => {
-    const res = await endpoints.login(username.trim(), password);
+  const login = useCallback(async (username: string, password: string, totp?: string) => {
+    const res = await endpoints.login(username.trim(), password, totp);
     setToken(res.token);
     setTokenState(res.token);
     setUser(res.user);

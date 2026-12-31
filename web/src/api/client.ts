@@ -1,6 +1,9 @@
 import type {
   ApiErrorEnvelope,
-  AuditEvent,
+  ApiKeyCreatePayload,
+  ApiKeyCreateResponse,
+  ApiKeyListResponse,
+  AuditListResponse,
   CertificateChallengeResponse,
   CertificateIssueResponse,
   CertificateResponse,
@@ -31,6 +34,9 @@ import type {
   Overview,
   ProcessListResponse,
   SelfSignedPayload,
+  TotpEnableResponse,
+  TotpSetupResponse,
+  TotpStatus,
   User,
   UserResponse,
   VHostApplyResponse,
@@ -208,14 +214,36 @@ export const api = {
 export const endpoints = {
   health: () => request<HealthResponse>('/health', { anonymous: true }),
 
-  login: (username: string, password: string) =>
+  /**
+   * `totp` carries a 6-digit TOTP code or one of the recovery codes. It is
+   * omitted from the body when empty so the server can answer `totp_required`.
+   * The request is anonymous, so a 401 never clears the session token.
+   */
+  login: (username: string, password: string, totp?: string) =>
     request<LoginResponse>(`${API_PREFIX}/auth/login`, {
       method: 'POST',
-      body: { username, password },
+      body: totp && totp.trim() ? { username, password, totp: totp.trim() } : { username, password },
       anonymous: true,
     }),
   logout: () => request<OkResponse>(`${API_PREFIX}/auth/logout`, { method: 'POST' }),
   me: () => request<MeResponse>(`${API_PREFIX}/auth/me`),
+
+  /* ---------------------------------------------------------------- */
+  /* Two-factor authentication (TOTP)                                  */
+  /* ---------------------------------------------------------------- */
+
+  totpStatus: () => request<TotpStatus>(`${API_PREFIX}/auth/2fa`),
+  totpSetup: () => request<TotpSetupResponse>(`${API_PREFIX}/auth/2fa/setup`, { method: 'POST' }),
+  totpEnable: (code: string) =>
+    request<TotpEnableResponse>(`${API_PREFIX}/auth/2fa/enable`, {
+      method: 'POST',
+      body: { code },
+    }),
+  totpDisable: (password: string) =>
+    request<OkResponse>(`${API_PREFIX}/auth/2fa/disable`, {
+      method: 'POST',
+      body: { password },
+    }),
 
   overview: (signal?: AbortSignal) => request<Overview>(`${API_PREFIX}/overview`, { signal }),
   metricsCurrent: () => request<Metrics>(`${API_PREFIX}/metrics/current`),
@@ -238,8 +266,30 @@ export const endpoints = {
   createUser: (payload: CreateUserPayload) =>
     request<UserResponse>(`${API_PREFIX}/users`, { method: 'POST', body: payload }),
 
-  audit: (limit = 50, signal?: AbortSignal) =>
-    request<ListResponse<AuditEvent>>(`${API_PREFIX}/audit`, { query: { limit }, signal }),
+  audit: (
+    params: { limit?: number; offset?: number; actor?: string; action?: string; q?: string } = {},
+    signal?: AbortSignal,
+  ) =>
+    request<AuditListResponse>(`${API_PREFIX}/audit`, {
+      query: {
+        limit: params.limit,
+        offset: params.offset,
+        actor: params.actor || undefined,
+        action: params.action || undefined,
+        q: params.q || undefined,
+      },
+      signal,
+    }),
+
+  /* ---------------------------------------------------------------- */
+  /* API keys                                                          */
+  /* ---------------------------------------------------------------- */
+
+  apiKeys: (signal?: AbortSignal) => request<ApiKeyListResponse>(`${API_PREFIX}/api-keys`, { signal }),
+  createApiKey: (payload: ApiKeyCreatePayload) =>
+    request<ApiKeyCreateResponse>(`${API_PREFIX}/api-keys`, { method: 'POST', body: payload }),
+  revokeApiKey: (id: string) =>
+    request<OkResponse>(`${API_PREFIX}/api-keys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   processes: (
     params: { limit?: number; sort?: string; q?: string; state?: string } = {},

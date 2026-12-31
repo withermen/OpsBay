@@ -32,12 +32,18 @@ func tokenFrom(ctx context.Context) string {
 	return t
 }
 
-// bearerToken extracts a token from the Authorization header or session cookie.
+// bearerToken extracts a credential from the Authorization header, the
+// X-API-Key header or the session cookie (in that order of precedence).
 func bearerToken(r *http.Request) string {
 	if h := r.Header.Get("Authorization"); h != "" {
 		if parts := strings.SplitN(h, " ", 2); len(parts) == 2 && strings.EqualFold(parts[0], "bearer") {
-			return strings.TrimSpace(parts[1])
+			if tok := strings.TrimSpace(parts[1]); tok != "" {
+				return tok
+			}
 		}
+	}
+	if k := strings.TrimSpace(r.Header.Get("X-API-Key")); k != "" {
+		return k
 	}
 	if c, err := r.Cookie("opsbay_session"); err == nil && c.Value != "" {
 		return c.Value
@@ -126,7 +132,7 @@ func withCORS(next http.Handler) http.Handler {
 			h.Set("Access-Control-Allow-Origin", origin)
 			h.Set("Vary", "Origin")
 			h.Set("Access-Control-Allow-Credentials", "true")
-			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-API-Key")
 			h.Set("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS")
 		}
 		if r.Method == http.MethodOptions {

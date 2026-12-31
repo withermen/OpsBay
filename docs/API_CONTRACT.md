@@ -29,8 +29,13 @@ All JSON. Errors: `{"error":{"code":"string","message":"string"}}` with proper H
 | `POST` | `/api/v1/files/mkdir`, `/api/v1/files/rename`, `/api/v1/files/chmod` | `admin`, `operator` |
 | `POST` | `/api/v1/files/upload`, `/api/v1/files/compress`, `/api/v1/files/extract` | `admin`, `operator` |
 | `DELETE` | `/api/v1/files?path=&recursive=1` | `admin`, `operator` |
-| `GET` | `/api/v1/audit` | any authenticated |
+| `GET` | `/api/v1/audit` (`?limit=&offset=&actor=&action=&q=`) | any authenticated |
 | `GET`/`POST` | `/api/v1/users` | `admin` only |
+| `GET` | `/api/v1/auth/2fa` | any authenticated |
+| `POST` | `/api/v1/auth/2fa/setup`, `/api/v1/auth/2fa/enable`, `/api/v1/auth/2fa/disable` | any authenticated |
+| `GET` | `/api/v1/api-keys` | any authenticated |
+| `POST` | `/api/v1/api-keys` | any authenticated |
+| `DELETE` | `/api/v1/api-keys/{id}` | key owner or `admin` |
 
 ## Public
 
@@ -171,6 +176,10 @@ User object: `{ "id", "username", "email", "role", "created_at" }`
 
 - `GET /api/v1/audit?limit=50` → `{ "items": [AuditEvent], "total": 5 }`
   AuditEvent: `{ "id", "actor", "action", "target", "ip", "created_at" }`
+
+The endpoint also supports `offset`, `actor`, `action` and `q` filtering and
+returns the pagination envelope `{ "items", "total", "limit", "offset" }` — see
+[Audit log (filtered)](#audit-log-filtered).
 
 ## Web server config generator
 
@@ -435,3 +444,247 @@ Audit actions: `file.write`, `file.mkdir`, `file.rename`, `file.chmod`,
 `file.delete`, `file.upload`, `file.download`, `file.compress`, `file.extract`.
 
 See [`FILES.md`](FILES.md) for the full reference.
+
+## API keys and two-factor authentication
+
+Long-lived API keys for automation and TOTP second-factor logins. Schema:
+`migrations/0004_api_keys_totp.up.sql`. Full security discussion:
+[`SECURITY.md`](SECURITY.md).
+
+**API keys are accepted anywhere a bearer token is accepted.** A key may be sent
+either as `Authorization: Bearer opsbay_ak_<40 hex chars>` or as
+`X-API-Key: opsbay_ak_<40 hex chars>`. The key's effective role is its own
+`role`, which may be narrower than — but never wider than — its owner's role.
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| `GET` | `/api/v1/api-keys` | any authenticated |
+| `POST` | `/api/v1/api-keys` | any authenticated |
+| `DELETE` | `/api/v1/api-keys/{id}` | key owner or `admin` |
+| `GET` | `/api/v1/auth/2fa` | any authenticated |
+| `POST` | `/api/v1/auth/2fa/setup` | any authenticated |
+| `POST` | `/api/v1/auth/2fa/enable` | any authenticated |
+| `POST` | `/api/v1/auth/2fa/disable` | any authenticated |
+
+### The `ApiKey` object
+
+```json
+{
+  "id": "ak_7c1f0a9b2d3e4f50",
+  "name": "ci-deploy",
+  "prefix": "opsbay_ak_7c",
+  "role": "operator",
+  "user_id": "u_1",
+  "username": "admin",
+  "created_at": "2026-01-01T00:00:00Z",
+  "last_used_at": "2026-01-02T03:04:05Z",
+  "expires_at": "2026-04-01T00:00:00Z",
+  "revoked_at": null,
+  "active": true
+}
+```
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | string | Application-generated id (`ak_…`) |
+| `name` | string | Human label, e.g. `ci-deploy` |
+| `prefix` | string | **First 12 characters of the secret** (`opsbay_ak_` + 2 hex chars). A display label, not a credential |
+| `role` | string | `admin` \| `operator` \| `viewer` — the key's effective role, never wider than the owner's |
+| `user_id` | string | Owner id; foreign key to `users` with `ON DELETE CASCADE` |
+| `username` | string | Owner username, snapshotted at creation for display |
+| `created_at` | RFC 3339 | Creation time |
+| `last_used_at` | RFC 3339 \| null | Updated on every successful key authentication; `null` while unused |
+| `expires_at` | RFC 3339 \| null | Optional expiry; `null` = never expires |
+| `revoked_at` | RFC 3339 \| null | Set when revoked; `null` while live |
+| `active` | bool | **Derived, not persisted** — `true` when `revoked_at` is `null` and `expires_at` is `null` or in the future |
+
+The secret itself is **never** part of this object and is not recoverable after
+creation. Only its SHA-256 hash is stored (`api_keys.key_hash`, unique).
+
+### `GET /api/v1/api-keys`
+
+Lists the caller's own keys (`admin` sees all keys).
+
+200 →
+```json
+{ "items": [ApiKey], "total": 2 }
+```
+
+Errors: 401 `unauthorized`.
+
+### `POST /api/v1/api-keys`
+
+Request:
+```json
+{ "name": "ci-deploy", "role": "operator", "expires_in_days": 90 }
+```
+
+- `name` is required (1–64 characters, no control characters).
+- `role` is optional; it defaults to the caller's own role and **must not exceed
+  it** — an `operator` asking for `admin` is rejected.
+- `expires_in_days` is optional; `0` or omitted means the key never expires
+  (maximum 3650 days). It is stored as `expires_at` on the key.
+
+201 →
+```json
+{
+  "api_key": { ...ApiKey... },
+  "secret": "opsbay_ak_9f86d081884c7d659a2feaa0c55ad015a3bf4f"
+}
+```
+
+- `secret` is the full key (`opsbay_ak_` + 40 hex chars) and is returned
+  **exactly once**, in this response only. Store it now — OpsBay keeps just the
+  SHA-256 hash.
+
+Errors: 400 `invalid_body` (malformed JSON), 400 `invalid_input` (bad name, bad
+role, bad expiry, or a role wider than the caller's), 401 `unauthorized`.
+Audit action: `api_key.create`.
+
+### `DELETE /api/v1/api-keys/{id}`
+
+Revokes a key by setting `revoked_at`. The row is kept so the audit trail still
+resolves; a revoked key fails authentication immediately.
+
+200 → `{ "ok": true }`
+
+Errors: 404 `not_found` (unknown id), 403 `forbidden` (another user's key and
+the caller is not `admin`), 401 `unauthorized`.
+Audit action: `api_key.revoke`.
+
+### `GET /api/v1/auth/2fa`
+
+Reports the caller's two-factor status.
+
+200 →
+```json
+{ "enabled": true, "pending": false }
+```
+
+- `enabled` mirrors `users.totp_enabled`.
+- `pending` is `true` when a setup secret is waiting to be confirmed.
+- The TOTP secret, the pending secret and the recovery-code hashes are never
+  returned.
+
+Errors: 401 `unauthorized`.
+
+### `POST /api/v1/auth/2fa/setup`
+
+Generates a new TOTP secret (base32, RFC 6238 / HMAC-SHA1 / 6 digits / 30s
+period) plus 10 single-use recovery codes, and stores the secret as the
+*pending* secret. 2FA is not active until a code is confirmed via `enable`.
+
+No request body. 200 →
+```json
+{
+  "secret": "JBSWY3DPEHPK3PXP",
+  "otpauth_url": "otpauth://totp/OpsBay:admin?algorithm=SHA1&digits=6&issuer=OpsBay&period=30&secret=JBSWY3DPEHPK3PXP",
+  "recovery_codes": ["k7m2-q9x4", "... 10 codes ..."]
+}
+```
+
+- `otpauth_url` is the provisioning URI to render as a QR code.
+- `recovery_codes` are shaped `xxxx-xxxx` and are returned **exactly once**.
+  Only their SHA-256 hex hashes are stored (`users.recovery_code_hashes`).
+
+Errors: 409 `already_enabled` (2FA is already active — disable it first),
+401 `unauthorized`. Audit action: `auth.2fa_setup`.
+
+### `POST /api/v1/auth/2fa/enable`
+
+Confirms the pending secret with a live code and activates 2FA.
+
+Request: `{ "code": "123456" }`
+
+200 →
+```json
+{ "ok": true, "recovery_codes": ["k7m2-q9x4", "... 10 codes ..."] }
+```
+
+- `recovery_codes` are returned **exactly once**. Redeeming a code deletes its
+  hash from `users.recovery_code_hashes`, so a code cannot be replayed.
+- Codes are accepted with ±1 step (30s) of clock skew.
+
+Errors: 400 `invalid_body`, 422 `invalid_totp` (the code did not verify), 409
+`no_pending_setup` (call `setup` first), 401 `unauthorized`.
+Audit action: `auth.2fa_enable`.
+
+### `POST /api/v1/auth/2fa/disable`
+
+Turns 2FA off and clears the secret, the pending secret and all recovery codes.
+
+Request: `{ "password": "opsbay" }` — the account password is re-checked, so a
+hijacked session cannot silently remove the second factor.
+
+200 → `{ "ok": true }`
+
+Errors: 400 `invalid_body`, 401 `invalid_credentials` (wrong password),
+409 `not_enabled` (2FA is not active), 401 `unauthorized`.
+Audit action: `auth.2fa_disable`.
+
+### `POST /api/v1/auth/login` (with 2FA)
+
+The login body is extended with an optional `totp` field:
+
+```json
+{ "username": "admin", "password": "opsbay", "totp": "123456" }
+```
+
+- `totp` accepts a 6-digit TOTP code or one unused recovery code.
+- The password is always verified first; `totp` is only consulted when the
+  account has `totp_enabled = true`.
+- On success the response is unchanged: `{ "token", "expires_at", "user" }`,
+  plus the `opsbay_session` cookie.
+
+2FA-related error codes (both HTTP 401):
+
+| Code | Meaning |
+| --- | --- |
+| `totp_required` | The account has 2FA enabled and the request carried no `totp` value. Re-submit the same body with `totp` filled in |
+| `invalid_totp` | A `totp` value was supplied but did not verify (wrong code, stale step, or an already-used recovery code) |
+
+Existing errors are unchanged: 401 `invalid_credentials` for a bad
+username/password, 400 `invalid_body` for malformed JSON.
+
+## Audit log (filtered)
+
+`GET /api/v1/audit` supports pagination and filtering. Any authenticated role
+may call it.
+
+| Param | Default | Meaning |
+| --- | --- | --- |
+| `limit` | `50` | Page size, clamped to 1–500 |
+| `offset` | `0` | Number of matching events to skip |
+| `actor` | *(none)* | Exact match on `actor` (username) |
+| `action` | *(none)* | **Prefix** match on `action`, e.g. `file.` returns every file-manager action |
+| `q` | *(none)* | Case-insensitive **substring** match across `actor`, `action`, `target` and `ip` |
+
+200 →
+```json
+{
+  "items": [
+    {
+      "id": "a_1",
+      "actor": "admin",
+      "action": "file.write",
+      "target": "sites/index.html",
+      "ip": "127.0.0.1",
+      "created_at": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "total": 42,
+  "limit": 50,
+  "offset": 0
+}
+```
+
+- `total` is the number of events matching the **filters**, before `limit` and
+  `offset` are applied — so it is the correct value for pagination, not the
+  unfiltered table size.
+- Items are newest-first (`created_at DESC`).
+- Filters combine with AND: `?actor=admin&action=file.&q=index` returns only
+  admin's file-manager events mentioning `index`.
+
+Errors: 401 `unauthorized`. Backed by `idx_audit_events_created_at`,
+`idx_audit_events_actor` and `idx_audit_events_action`
+(`migrations/0004_api_keys_totp.up.sql`).

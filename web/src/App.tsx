@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { EmptyState } from './components/EmptyState';
+import { ApiKeysPage } from './pages/ApiKeysPage';
 import { AuditPage } from './pages/AuditPage';
 import { CertificatesPage } from './pages/CertificatesPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -86,6 +87,7 @@ export default function App() {
                 <Route path="/certificates" element={<CertificatesPage />} />
                 <Route path="/processes" element={<ProcessesPage />} />
                 <Route path="/audit" element={<AuditPage />} />
+                <Route path="/api-keys" element={<ApiKeysPage />} />
                 <Route
                   path="/users"
                   element={

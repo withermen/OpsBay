@@ -42,6 +42,52 @@ type User struct {
 	Role         string    `json:"role"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
+	// TOTPEnabled reports whether two-factor authentication is active.
+	TOTPEnabled bool `json:"totp_enabled"`
+	// TOTPSecret is the confirmed base32 TOTP secret (never serialised).
+	TOTPSecret string `json:"-"`
+	// TOTPPendingSecret holds a secret generated during setup and not yet
+	// confirmed with a valid code (never serialised).
+	TOTPPendingSecret string `json:"-"`
+	// RecoveryCodeHashes is the newline-separated list of SHA-256 hashes of
+	// single-use recovery codes (never serialised).
+	RecoveryCodeHashes string `json:"-"`
+}
+
+// APIKey is a long-lived programmatic credential bound to a user account.
+type APIKey struct {
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	Prefix     string     `json:"prefix"`
+	KeyHash    string     `json:"-"`
+	UserID     string     `json:"user_id"`
+	Username   string     `json:"username"`
+	Role       string     `json:"role"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	ExpiresAt  *time.Time `json:"expires_at"`
+	RevokedAt  *time.Time `json:"revoked_at"`
+	// Active is derived: not revoked and not expired.
+	Active bool `json:"active"`
+}
+
+// Refresh recomputes the derived Active flag for a key.
+func (k *APIKey) Refresh(now time.Time) {
+	k.Active = k.RevokedAt == nil && (k.ExpiresAt == nil || k.ExpiresAt.After(now))
+}
+
+// ValidateAPIKeyName enforces a conservative key-name policy.
+func ValidateAPIKeyName(name string) error {
+	name = strings.TrimSpace(name)
+	if len(name) == 0 || len(name) > 64 {
+		return fmt.Errorf("%w: api key name must be 1-64 characters", ErrInvalid)
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("%w: api key name contains control characters", ErrInvalid)
+		}
+	}
+	return nil
 }
 
 // Domain is a hosted website / virtual host entry.

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { errorMessage } from '../api/client';
+import { ApiError, errorMessage } from '../api/client';
 import { Button } from '../components/Button';
 import { Field, TextInput } from '../components/Field';
 import { Icon } from '../components/Icon';
@@ -17,6 +17,8 @@ export function LoginPage() {
   const location = useLocation();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [totp, setTotp] = useState('');
+  const [needsTotp, setNeedsTotp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -34,12 +36,25 @@ export function LoginPage() {
       setError(t('login.missing'));
       return;
     }
+    if (needsTotp && !totp.trim()) {
+      setError(t('login.totpRequired'));
+      return;
+    }
 
     setSubmitting(true);
     try {
-      await login(username, password);
+      await login(username, password, needsTotp ? totp.trim() : undefined);
     } catch (err) {
-      setError(errorMessage(err, t('login.failed')));
+      // The server asks for a second factor when 2FA is enabled on the account.
+      if (err instanceof ApiError && err.code === 'totp_required') {
+        setNeedsTotp(true);
+        setError(t('login.totpRequired'));
+      } else if (err instanceof ApiError && err.code === 'invalid_totp') {
+        setNeedsTotp(true);
+        setError(errorMessage(err, t('login.failed')));
+      } else {
+        setError(errorMessage(err, t('login.failed')));
+      }
       setSubmitting(false);
     }
   };
@@ -99,6 +114,25 @@ export function LoginPage() {
               invalid={Boolean(error)}
             />
           </Field>
+
+          {needsTotp ? (
+            <Field label={t('login.totp')} htmlFor="login-totp" hint={t('login.totpHint')}>
+              <TextInput
+                id="login-totp"
+                name="totp"
+                value={totp}
+                onChange={(event) => setTotp(event.target.value)}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="123456"
+                maxLength={11}
+                mono
+                disabled={submitting}
+                invalid={Boolean(error)}
+                autoFocus
+              />
+            </Field>
+          ) : null}
 
           <Button type="submit" variant="primary" block loading={submitting}>
             {submitting ? t('login.signingIn') : t('login.signIn')}

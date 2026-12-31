@@ -110,6 +110,12 @@ export interface ListResponse<T> {
   total: number;
 }
 
+/** `GET /api/v1/audit` also echoes the window it applied. */
+export interface AuditListResponse extends ListResponse<AuditEvent> {
+  limit: number;
+  offset: number;
+}
+
 export interface DomainResponse {
   domain: Domain;
 }
@@ -338,6 +344,63 @@ export interface FileUsage {
   files: number;
   dirs: number;
   bytes: number;
+}
+
+/* ------------------------------------------------------------------ */
+/* API keys                                                            */
+/* ------------------------------------------------------------------ */
+
+export interface ApiKey {
+  id: string;
+  name: string;
+  /** First characters of the secret — safe to display. */
+  prefix: string;
+  /** Effective role of the key ('admin' | 'operator' | 'viewer'). */
+  role: Role | string;
+  user_id: string;
+  /** Owner username. */
+  username: string;
+  created_at: string;
+  last_used_at?: string | null;
+  expires_at?: string | null;
+  revoked_at?: string | null;
+  /** True when the key is neither revoked nor expired. */
+  active: boolean;
+}
+
+export type ApiKeyListResponse = ListResponse<ApiKey>;
+
+export interface ApiKeyCreatePayload {
+  name: string;
+  role?: string;
+  /** 0 or omitted = never expires (max 3650). */
+  expires_in_days?: number;
+}
+
+/** `POST /api/v1/api-keys` — `secret` is returned exactly once. */
+export interface ApiKeyCreateResponse {
+  api_key: ApiKey;
+  secret: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Two-factor authentication (TOTP)                                    */
+/* ------------------------------------------------------------------ */
+
+export interface TotpStatus {
+  enabled: boolean;
+  pending: boolean;
+}
+
+export interface TotpSetupResponse {
+  secret: string;
+  otpauth_url: string;
+  recovery_codes: string[];
+}
+
+export interface TotpEnableResponse {
+  ok: boolean;
+  recovery_codes: string[];
 }
 
 /** Shape of the JSON error envelope returned by the API. */

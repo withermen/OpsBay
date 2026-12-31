@@ -20,6 +20,7 @@ type MemoryStore struct {
 	sessions     map[string]*domain.Session
 	metrics      []domain.Metrics
 	certificates map[string]*domain.Certificate
+	apiKeys      map[string]*domain.APIKey
 }
 
 // NewMemoryStore returns an empty in-memory store.
@@ -31,6 +32,7 @@ func NewMemoryStore() *MemoryStore {
 		audit:        make([]domain.AuditEvent, 0, 64),
 		metrics:      make([]domain.Metrics, 0, 256),
 		certificates: make(map[string]*domain.Certificate),
+		apiKeys:      make(map[string]*domain.APIKey),
 	}
 }
 
@@ -40,6 +42,7 @@ func (s *MemoryStore) Audit() AuditRepository              { return &memAudit{s}
 func (s *MemoryStore) Sessions() SessionRepository         { return &memSessions{s} }
 func (s *MemoryStore) Metrics() MetricsRepository          { return &memMetrics{s} }
 func (s *MemoryStore) Certificates() CertificateRepository { return &memCertificates{s} }
+func (s *MemoryStore) APIKeys() APIKeyRepository           { return &memAPIKeys{s} }
 func (s *MemoryStore) Ping(context.Context) error          { return nil }
 func (s *MemoryStore) Close() error                        { return nil }
 func (s *MemoryStore) Kind() string                        { return "memory" }
@@ -96,6 +99,32 @@ func (r *memUsers) List(_ context.Context) ([]domain.User, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out, nil
+}
+
+func (r *memUsers) Update(_ context.Context, u *domain.User) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	existing, ok := r.s.users[u.ID]
+	if !ok {
+		return domain.ErrNotFound
+	}
+	for id, other := range r.s.users {
+		if id == u.ID {
+			continue
+		}
+		if strings.EqualFold(other.Username, u.Username) {
+			return domain.ErrConflict
+		}
+		if strings.EqualFold(other.Email, u.Email) {
+			return domain.ErrConflict
+		}
+	}
+	cp := *u
+	if existing.CreatedAt.IsZero() {
+		cp.CreatedAt = existing.CreatedAt
+	}
+	r.s.users[cp.ID] = &cp
+	return nil
 }
 
 func (r *memUsers) Count(_ context.Context) (int, error) {
@@ -198,23 +227,173 @@ func (r *memAudit) Create(_ context.Context, e *domain.AuditEvent) error {
 	return nil
 }
 
-func (r *memAudit) List(_ context.Context, limit int) ([]domain.AuditEvent, error) {
+// auditMatches applies the filter predicates shared by List and Count.
+func auditMatches(e domain.AuditEvent, f AuditFilter) bool {
+	if f.Actor != "" && !strings.EqualFold(e.Actor, f.Actor) {
+		return false
+	}
+	if f.Action != "" && !strings.HasPrefix(strings.ToLower(e.Action), strings.ToLower(f.Action)) {
+		return false
+	}
+	if f.Q != "" {
+		q := strings.ToLower(f.Q)
+		hay := strings.ToLower(e.Actor + " " + e.Action + " " + e.Target + " " + e.IP)
+		if !strings.Contains(hay, q) {
+			return false
+		}
+	}
+	return true
+}
+
+// filteredAudit returns matching events newest-first. Caller holds the lock.
+func (r *memAudit) filteredAudit(f AuditFilter) []domain.AuditEvent {
+	out := make([]domain.AuditEvent, 0, len(r.s.audit))
+	for _, e := range r.s.audit {
+		if auditMatches(e, f) {
+			out = append(out, e)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out
+}
+
+func (r *memAudit) List(_ context.Context, f AuditFilter) ([]domain.AuditEvent, error) {
 	r.s.mu.RLock()
 	defer r.s.mu.RUnlock()
-	out := make([]domain.AuditEvent, len(r.s.audit))
-	copy(out, r.s.audit)
-	// newest first
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
-	if limit > 0 && len(out) > limit {
+	out := r.filteredAudit(f)
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	offset := f.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	if offset >= len(out) {
+		return []domain.AuditEvent{}, nil
+	}
+	out = out[offset:]
+	if len(out) > limit {
 		out = out[:limit]
 	}
 	return out, nil
 }
 
-func (r *memAudit) Count(_ context.Context) (int, error) {
+func (r *memAudit) Count(_ context.Context, f AuditFilter) (int, error) {
 	r.s.mu.RLock()
 	defer r.s.mu.RUnlock()
-	return len(r.s.audit), nil
+	return len(r.filteredAudit(f)), nil
+}
+
+// ---- api keys ----
+
+type memAPIKeys struct{ s *MemoryStore }
+
+func cloneAPIKey(k *domain.APIKey) *domain.APIKey {
+	cp := *k
+	if k.LastUsedAt != nil {
+		t := *k.LastUsedAt
+		cp.LastUsedAt = &t
+	}
+	if k.ExpiresAt != nil {
+		t := *k.ExpiresAt
+		cp.ExpiresAt = &t
+	}
+	if k.RevokedAt != nil {
+		t := *k.RevokedAt
+		cp.RevokedAt = &t
+	}
+	return &cp
+}
+
+func (r *memAPIKeys) Create(_ context.Context, k *domain.APIKey) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	for _, existing := range r.s.apiKeys {
+		if existing.KeyHash == k.KeyHash {
+			return domain.ErrConflict
+		}
+	}
+	r.s.apiKeys[k.ID] = cloneAPIKey(k)
+	return nil
+}
+
+func (r *memAPIKeys) GetByID(_ context.Context, id string) (*domain.APIKey, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	k, ok := r.s.apiKeys[id]
+	if !ok {
+		return nil, domain.ErrNotFound
+	}
+	return cloneAPIKey(k), nil
+}
+
+func (r *memAPIKeys) GetByHash(_ context.Context, hash string) (*domain.APIKey, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	for _, k := range r.s.apiKeys {
+		if k.KeyHash == hash {
+			return cloneAPIKey(k), nil
+		}
+	}
+	return nil, domain.ErrNotFound
+}
+
+func (r *memAPIKeys) List(_ context.Context) ([]domain.APIKey, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	out := make([]domain.APIKey, 0, len(r.s.apiKeys))
+	for _, k := range r.s.apiKeys {
+		out = append(out, *cloneAPIKey(k))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (r *memAPIKeys) ListByUser(_ context.Context, userID string) ([]domain.APIKey, error) {
+	all, _ := r.List(context.Background())
+	out := make([]domain.APIKey, 0, len(all))
+	for _, k := range all {
+		if k.UserID == userID {
+			out = append(out, k)
+		}
+	}
+	return out, nil
+}
+
+func (r *memAPIKeys) Touch(_ context.Context, id string, at time.Time) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	k, ok := r.s.apiKeys[id]
+	if !ok {
+		return domain.ErrNotFound
+	}
+	t := at
+	k.LastUsedAt = &t
+	return nil
+}
+
+func (r *memAPIKeys) Revoke(_ context.Context, id string, at time.Time) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	k, ok := r.s.apiKeys[id]
+	if !ok {
+		return domain.ErrNotFound
+	}
+	if k.RevokedAt == nil {
+		t := at
+		k.RevokedAt = &t
+	}
+	return nil
+}
+
+func (r *memAPIKeys) Count(_ context.Context) (int, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	return len(r.s.apiKeys), nil
 }
 
 // ---- sessions ----
