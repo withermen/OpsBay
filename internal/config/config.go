@@ -32,6 +32,10 @@ type Config struct {
 	MetricsInterval time.Duration
 	// WebServer holds the guarded web server reload configuration.
 	WebServer WebServerConfig
+	// FilesRoot is the directory the file manager is jailed to.
+	FilesRoot string
+	// FilesMaxUploadBytes caps a single uploaded file.
+	FilesMaxUploadBytes int64
 }
 
 // WebServerConfig configures the nginx/caddy config generator and reload hook.
@@ -72,6 +76,8 @@ func Load() Config {
 			NginxSitesDir: envStr("OPSBAY_NGINX_SITES_DIR", "/etc/nginx/conf.d"),
 			CaddySitesDir: envStr("OPSBAY_CADDY_SITES_DIR", "/etc/caddy/sites"),
 		},
+		FilesRoot:           envStr("OPSBAY_FILES_ROOT", "/tmp/opsbay-data/files"),
+		FilesMaxUploadBytes: int64(envInt("OPSBAY_FILES_MAX_UPLOAD_MB", 64)) << 20,
 	}
 	if cfg.MetricsInterval < time.Second {
 		cfg.MetricsInterval = time.Second

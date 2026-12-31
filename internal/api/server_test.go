@@ -34,6 +34,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		AdminUsername: "admin",
 		AdminPassword: "opsbay",
 		WebDir:        "testdata/noweb",
+		FilesRoot:     t.TempDir(),
 	}
 	store := repository.NewMemoryStore()
 	tokens := auth.NewTokenIssuer(cfg.JWTSecret, cfg.TokenTTL)

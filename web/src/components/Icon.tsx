@@ -31,7 +31,8 @@ export type IconName =
   | 'shield'
   | 'copy'
   | 'code'
-  | 'key';
+  | 'key'
+  | 'files';
 
 interface IconProps {
   name: IconName;
@@ -205,6 +206,11 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="m11 11 8 8" />
       <path d="m16.5 16.5 2-2" />
       <path d="m19 19 1.5-1.5" />
+    </>
+  ),
+  files: (
+    <>
+      <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.2l1.8 2.2h9A1.5 1.5 0 0 1 21 9.7v8.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" />
     </>
   ),
 };

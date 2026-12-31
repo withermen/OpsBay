@@ -5,6 +5,7 @@ import { AuditPage } from './pages/AuditPage';
 import { CertificatesPage } from './pages/CertificatesPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DomainsPage } from './pages/DomainsPage';
+import { FilesPage } from './pages/FilesPage';
 import { LoginPage } from './pages/LoginPage';
 import { ProcessesPage } from './pages/ProcessesPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -81,6 +82,7 @@ export default function App() {
               <Routes>
                 <Route path="/" element={<DashboardPage />} />
                 <Route path="/domains" element={<DomainsPage />} />
+                <Route path="/files" element={<FilesPage />} />
                 <Route path="/certificates" element={<CertificatesPage />} />
                 <Route path="/processes" element={<ProcessesPage />} />
                 <Route path="/audit" element={<AuditPage />} />

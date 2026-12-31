@@ -23,6 +23,12 @@ All JSON. Errors: `{"error":{"code":"string","message":"string"}}` with proper H
 | `GET` | `/api/v1/domains/{id}/vhost` (web server config generator) | any authenticated |
 | `POST` | `/api/v1/domains/{id}/vhost/apply` (install + reload, dry-run by default) | `admin`, `operator` |
 | `GET` | `/api/v1/webserver/status` | any authenticated |
+| `GET` | `/api/v1/files`, `/api/v1/files/stat`, `/api/v1/files/content` | any authenticated |
+| `GET` | `/api/v1/files/download`, `/api/v1/files/usage` | any authenticated |
+| `PUT` | `/api/v1/files/content` (write text file) | `admin`, `operator` |
+| `POST` | `/api/v1/files/mkdir`, `/api/v1/files/rename`, `/api/v1/files/chmod` | `admin`, `operator` |
+| `POST` | `/api/v1/files/upload`, `/api/v1/files/compress`, `/api/v1/files/extract` | `admin`, `operator` |
+| `DELETE` | `/api/v1/files?path=&recursive=1` | `admin`, `operator` |
 | `GET` | `/api/v1/audit` | any authenticated |
 | `GET`/`POST` | `/api/v1/users` | `admin` only |
 
@@ -291,7 +297,7 @@ Errors: 401 `unauthorized`.
 See [`VHOST_TEMPLATES.md`](VHOST_TEMPLATES.md) for what the generated templates contain.
 
 ## Frontend routing (client-side)
-- `/login`, `/` (dashboard, live WebSocket telemetry), `/domains`, `/processes`, `/audit`, `/users`, `/settings`
+- `/login`, `/` (dashboard, live WebSocket telemetry), `/domains`, `/files`, `/processes`, `/audit`, `/users`, `/settings`
 - Login screen posts to `/api/v1/auth/login`, stores token in `localStorage` key `opsbay_token`, sends `Authorization: Bearer`.
 - Unauthenticated users hitting protected routes are redirected to `/login`.
 - Branding: **OpsBay** (dark-first engineering UI, light theme toggle, accent `#3b82f6`).
@@ -359,3 +365,73 @@ Audit actions: `certificate.import`, `certificate.self_signed`,
 `certificate.renew`, `certificate.delete`, `certificate.challenge`.
 
 See [`CERTIFICATES.md`](CERTIFICATES.md) for the full reference.
+
+## File Manager
+
+A jailed view of one directory tree on the host, rooted at `OPSBAY_FILES_ROOT`
+(default `/tmp/opsbay-data/files`). All paths are **relative to the root**
+(`""` = root); OpsBay refuses any path that escapes the root, including via
+symlinks. Reads are open to any authenticated role; every mutation requires
+`admin` or `operator`.
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| `GET` | `/api/v1/files?path=&hidden=1` | any authenticated |
+| `GET` | `/api/v1/files/stat?path=` | any authenticated |
+| `GET` | `/api/v1/files/content?path=` | any authenticated |
+| `GET` | `/api/v1/files/download?path=` | any authenticated |
+| `GET` | `/api/v1/files/usage?path=` | any authenticated |
+| `PUT` | `/api/v1/files/content` | `admin`, `operator` |
+| `POST` | `/api/v1/files/mkdir` | `admin`, `operator` |
+| `POST` | `/api/v1/files/rename` | `admin`, `operator` |
+| `POST` | `/api/v1/files/chmod` | `admin`, `operator` |
+| `DELETE` | `/api/v1/files?path=&recursive=1` | `admin`, `operator` |
+| `POST` | `/api/v1/files/upload?path=<dir>` | `admin`, `operator` |
+| `POST` | `/api/v1/files/compress` | `admin`, `operator` |
+| `POST` | `/api/v1/files/extract` | `admin`, `operator` |
+
+FileEntry object:
+```json
+{
+  "name": "index.html",
+  "path": "sites/index.html",
+  "is_dir": false,
+  "is_symlink": false,
+  "size": 1024,
+  "mode": "0644",
+  "mod_time": "2026-01-01T00:00:00Z",
+  "ext": ".html"
+}
+```
+
+- `GET /api/v1/files?path=&hidden=1` → `{ "path", "root", "parent", "entries": [FileEntry], "total" }`
+  - `root` is the resolved absolute file-manager root; `parent` is the parent path relative to it (`""` at the root); hidden entries are omitted unless `hidden=1`.
+- `GET /api/v1/files/stat?path=` → `{ "entry": FileEntry }`
+- `GET /api/v1/files/content?path=` → `{ "path", "content", "size", "truncated", "binary", "mode", "mod_time" }`
+  - Text reads are capped; `truncated` / `binary` tell the UI not to save.
+- `PUT /api/v1/files/content` body `{ "path", "content" }` → 200 `{ "entry": FileEntry, "created": false }`
+- `POST /api/v1/files/mkdir` body `{ "path" }` → 201 `{ "entry": FileEntry }`
+- `POST /api/v1/files/rename` body `{ "from", "to" }` → 200 `{ "entry": FileEntry }`
+- `POST /api/v1/files/chmod` body `{ "path", "mode" }` (octal string like `"0644"`) → 200 `{ "entry": FileEntry }`
+- `DELETE /api/v1/files?path=&recursive=1` → 200 `{ "ok": true }`
+  - Deleting a non-empty directory without `recursive=1` → 409 `directory_not_empty`.
+- `POST /api/v1/files/upload?path=<dir>` multipart/form-data, repeated form field `file` → 201 `{ "uploaded": [FileEntry], "total" }`
+  - Size cap → 413 `too_large`.
+- `GET /api/v1/files/download?path=` → raw bytes with `Content-Disposition: attachment`
+- `POST /api/v1/files/compress` body `{ "paths": string[], "dest", "format": "tar.gz"|"zip" }` → 201 `{ "entry": FileEntry }`
+- `POST /api/v1/files/extract` body `{ "path", "dest" }` → 200 `{ "extracted", "dest" }`
+  - Zip-slip / tar path traversal entries are rejected → 422 `invalid_archive`.
+- `GET /api/v1/files/usage?path=` → `{ "path", "files", "dirs", "bytes" }`
+
+Error codes: `invalid_path` (400), `not_found` (404), `conflict` (409),
+`directory_not_empty` (409), `too_large` (413), `unsupported_archive` (400),
+`invalid_archive` (422), plus `forbidden` (403) for `viewer` mutations.
+
+Security model: root-jailed path resolution, `..` / NUL rejection,
+symlink-escape rejection, size caps on reads / writes / uploads, archive entry
+path validation, RBAC (`viewer` read-only), full audit trail.
+
+Audit actions: `file.write`, `file.mkdir`, `file.rename`, `file.chmod`,
+`file.delete`, `file.upload`, `file.download`, `file.compress`, `file.extract`.
+
+See [`FILES.md`](FILES.md) for the full reference.

@@ -12,6 +12,7 @@ interface NavEntry {
   labelKey:
     | 'nav.dashboard'
     | 'nav.domains'
+    | 'nav.files'
     | 'nav.certificates'
     | 'nav.processes'
     | 'nav.audit'
@@ -25,6 +26,7 @@ interface NavEntry {
 const NAV: NavEntry[] = [
   { to: '/', labelKey: 'nav.dashboard', icon: 'dashboard', end: true },
   { to: '/domains', labelKey: 'nav.domains', icon: 'domains' },
+  { to: '/files', labelKey: 'nav.files', icon: 'files' },
   { to: '/certificates', labelKey: 'nav.certificates', icon: 'lock' },
   { to: '/processes', labelKey: 'nav.processes', icon: 'processes' },
   { to: '/audit', labelKey: 'nav.audit', icon: 'audit' },
@@ -35,6 +37,7 @@ const NAV: NavEntry[] = [
 const TITLES: Record<string, { title: I18nKey; subtitle: I18nKey }> = {
   '/': { title: 'title.dashboard', subtitle: 'title.dashboard.sub' },
   '/domains': { title: 'title.domains', subtitle: 'title.domains.sub' },
+  '/files': { title: 'title.files', subtitle: 'title.files.sub' },
   '/processes': { title: 'title.processes', subtitle: 'title.processes.sub' },
   '/audit': { title: 'title.audit', subtitle: 'title.audit.sub' },
   '/users': { title: 'title.users', subtitle: 'title.users.sub' },

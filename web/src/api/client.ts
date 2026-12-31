@@ -11,6 +11,16 @@ import type {
   DomainPatch,
   DomainPayload,
   DomainResponse,
+  FileCompressFormat,
+  FileCompressResponse,
+  FileContentResponse,
+  FileExtractResponse,
+  FileListResponse,
+  FileMkdirResponse,
+  FileStatResponse,
+  FileUploadResponse,
+  FileUsage,
+  FileWriteResponse,
   HealthResponse,
   ImportCertificatePayload,
   ListResponse,
@@ -106,7 +116,7 @@ function extractError(body: unknown, status: number): ApiError {
 type Query = Record<string, string | number | boolean | undefined | null>;
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   query?: Query;
   /** Skip the Authorization header (login endpoint). */
@@ -312,7 +322,144 @@ export const endpoints = {
     }),
   deleteCertificate: (id: string) =>
     request<OkResponse>(`${API_PREFIX}/certificates/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  /* ---------------------------------------------------------------- */
+  /* File manager                                                      */
+  /* ---------------------------------------------------------------- */
+
+  files: (params: { path?: string; hidden?: boolean } = {}, signal?: AbortSignal) =>
+    request<FileListResponse>(`${API_PREFIX}/files`, {
+      query: { path: params.path ?? '', hidden: params.hidden ? '1' : undefined },
+      signal,
+    }),
+  fileStat: (path: string) =>
+    request<FileStatResponse>(`${API_PREFIX}/files/stat`, { query: { path } }),
+  fileContent: (path: string) =>
+    request<FileContentResponse>(`${API_PREFIX}/files/content`, { query: { path } }),
+  writeFile: (path: string, content: string) =>
+    request<FileWriteResponse>(`${API_PREFIX}/files/content`, {
+      method: 'PUT',
+      body: { path, content },
+    }),
+  fileMkdir: (path: string) =>
+    request<FileMkdirResponse>(`${API_PREFIX}/files/mkdir`, { method: 'POST', body: { path } }),
+  fileRename: (from: string, to: string) =>
+    request<FileStatResponse>(`${API_PREFIX}/files/rename`, { method: 'POST', body: { from, to } }),
+  fileChmod: (path: string, mode: string) =>
+    request<FileStatResponse>(`${API_PREFIX}/files/chmod`, { method: 'POST', body: { path, mode } }),
+  fileDelete: (path: string, recursive = false) =>
+    request<OkResponse>(`${API_PREFIX}/files`, {
+      method: 'DELETE',
+      query: { path, recursive: recursive ? '1' : undefined },
+    }),
+  fileUpload: (path: string, files: File[]) =>
+    uploadFiles(`${API_PREFIX}/files/upload`, { path }, files),
+  fileDownload: (path: string) => downloadFile(path),
+  fileCompress: (paths: string[], dest: string, format: FileCompressFormat) =>
+    request<FileCompressResponse>(`${API_PREFIX}/files/compress`, {
+      method: 'POST',
+      body: { paths, dest, format },
+    }),
+  fileExtract: (path: string, dest: string) =>
+    request<FileExtractResponse>(`${API_PREFIX}/files/extract`, {
+      method: 'POST',
+      body: { path, dest },
+    }),
+  fileUsage: (path: string, signal?: AbortSignal) =>
+    request<FileUsage>(`${API_PREFIX}/files/usage`, { query: { path }, signal }),
 };
+
+/* ------------------------------------------------------------------ */
+/* File manager — binary transports                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * `POST /files/upload` as multipart/form-data. `request()` JSON-encodes bodies,
+ * so this uses a dedicated `fetch` that leaves Content-Type unset and lets the
+ * browser generate the multipart boundary.
+ */
+async function uploadFiles(
+  path: string,
+  query: Query,
+  files: File[],
+): Promise<FileUploadResponse> {
+  const form = new FormData();
+  for (const file of files) form.append('file', file, file.name);
+
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let response: Response;
+  try {
+    response = await fetch(buildUrl(path, query), { method: 'POST', headers, body: form });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'network error';
+    throw new ApiError(`Cannot reach the OpsBay API (${detail})`, 0, 'network_error');
+  }
+
+  if (response.status === 401) {
+    clearToken();
+    if (unauthorizedHandler) unauthorizedHandler();
+    throw new ApiError('Your session has expired. Please sign in again.', 401, 'unauthorized');
+  }
+
+  let payload: unknown = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+  if (!response.ok) throw extractError(payload, response.status);
+  return payload as FileUploadResponse;
+}
+
+/**
+ * `GET /files/download` — fetch the raw bytes with the bearer token, then hand
+ * the browser a Blob through a temporary anchor so the download starts without
+ * exposing the token in a URL.
+ */
+async function downloadFile(path: string): Promise<void> {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let response: Response;
+  try {
+    response = await fetch(buildUrl(`${API_PREFIX}/files/download`, { path }), { headers });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'network error';
+    throw new ApiError(`Cannot reach the OpsBay API (${detail})`, 0, 'network_error');
+  }
+
+  if (response.status === 401) {
+    clearToken();
+    if (unauthorizedHandler) unauthorizedHandler();
+    throw new ApiError('Your session has expired. Please sign in again.', 401, 'unauthorized');
+  }
+
+  if (!response.ok) {
+    let payload: unknown = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    throw extractError(payload, response.status);
+  }
+
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = path.split('/').filter(Boolean).pop() ?? 'download';
+  anchor.rel = 'noopener';
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 
 /* ------------------------------------------------------------------ */
 /* WebSocket helpers                                                   */

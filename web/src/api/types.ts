@@ -266,6 +266,80 @@ export interface SelfSignedPayload {
   days?: number;
 }
 
+/* ------------------------------------------------------------------ */
+/* File manager                                                        */
+/* ------------------------------------------------------------------ */
+
+/** A single directory entry inside the file-manager root. */
+export interface FileEntry {
+  name: string;
+  /** Path relative to the file-manager root. */
+  path: string;
+  is_dir: boolean;
+  is_symlink: boolean;
+  size: number;
+  /** Octal permission string, e.g. "0644". */
+  mode: string;
+  mod_time: string;
+  /** Lower-case extension without the dot ("" for directories / no ext). */
+  ext: string;
+}
+
+export interface FileListResponse {
+  path: string;
+  root: string;
+  /** "" when listing the root. */
+  parent: string;
+  entries: FileEntry[];
+  total: number;
+}
+
+export interface FileStatResponse {
+  entry: FileEntry;
+}
+
+export interface FileContentResponse {
+  path: string;
+  content: string;
+  size: number;
+  truncated: boolean;
+  binary: boolean;
+  mode: string;
+  mod_time: string;
+}
+
+export interface FileWriteResponse {
+  entry: FileEntry;
+  created: boolean;
+}
+
+export interface FileMkdirResponse {
+  entry: FileEntry;
+}
+
+export interface FileUploadResponse {
+  uploaded: FileEntry[];
+  total: number;
+}
+
+export type FileCompressFormat = 'tar.gz' | 'zip';
+
+export interface FileCompressResponse {
+  entry: FileEntry;
+}
+
+export interface FileExtractResponse {
+  extracted: number;
+  dest: string;
+}
+
+export interface FileUsage {
+  path: string;
+  files: number;
+  dirs: number;
+  bytes: number;
+}
+
 /** Shape of the JSON error envelope returned by the API. */
 export interface ApiErrorEnvelope {
   error?: {

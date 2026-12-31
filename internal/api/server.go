@@ -15,6 +15,7 @@ import (
 
 	"github.com/opsbay/opsbay/internal/config"
 	"github.com/opsbay/opsbay/internal/domain"
+	"github.com/opsbay/opsbay/internal/files"
 	"github.com/opsbay/opsbay/internal/service"
 	"github.com/opsbay/opsbay/internal/sysagent"
 	"github.com/opsbay/opsbay/internal/webserver"
@@ -30,6 +31,7 @@ type Server struct {
 	hub   *metricsHub
 	procs *sysagent.ProcessCollector
 	web   *webserver.Manager
+	files *files.Manager
 }
 
 // NewServer constructs the HTTP server, optionally loading the built frontend.
@@ -48,6 +50,16 @@ func NewServer(cfg config.Config, svc *service.Service, agent *sysagent.Agent, l
 			NginxSitesDir: cfg.WebServer.NginxSitesDir,
 			CaddySitesDir: cfg.WebServer.CaddySitesDir,
 		}),
+	}
+	// The file manager is jailed to a dedicated root directory. A failure here
+	// is not fatal: the panel keeps working, the file endpoints answer 503.
+	if fm, err := files.New(files.Options{
+		Root:           cfg.FilesRoot,
+		MaxUploadBytes: cfg.FilesMaxUploadBytes,
+	}); err != nil {
+		log.Warn("file manager unavailable", "root", cfg.FilesRoot, "error", err)
+	} else {
+		s.files = fm
 	}
 	// Resolve the web root relative to the working directory.
 	if cfg.WebDir != "" {
@@ -98,6 +110,21 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/certificates/{id}/renew", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleRenewCertificate))
 	mux.HandleFunc("POST /api/v1/certificates/{id}/challenge", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleCreateChallenge))
 	mux.HandleFunc("DELETE /api/v1/certificates/{id}", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleDeleteCertificate))
+
+	// File manager (root-jailed browser, editor, upload/download, archives)
+	mux.HandleFunc("GET /api/v1/files", s.requireAuth(s.requireFiles(s.handleListFiles)))
+	mux.HandleFunc("GET /api/v1/files/stat", s.requireAuth(s.requireFiles(s.handleFileStat)))
+	mux.HandleFunc("GET /api/v1/files/content", s.requireAuth(s.requireFiles(s.handleFileContent)))
+	mux.HandleFunc("GET /api/v1/files/download", s.requireAuth(s.requireFiles(s.handleFileDownload)))
+	mux.HandleFunc("GET /api/v1/files/usage", s.requireAuth(s.requireFiles(s.handleFileUsage)))
+	mux.HandleFunc("PUT /api/v1/files/content", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.requireFiles(s.handleWriteFile)))
+	mux.HandleFunc("POST /api/v1/files/mkdir", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.requireFiles(s.handleFileMkdir)))
+	mux.HandleFunc("POST /api/v1/files/rename", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.requireFiles(s.handleFileRename)))
+	mux.HandleFunc("POST /api/v1/files/chmod", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.requireFiles(s.handleFileChmod)))
+	mux.HandleFunc("POST /api/v1/files/upload", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.requireFiles(s.handleFileUpload)))
+	mux.HandleFunc("POST /api/v1/files/compress", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.requireFiles(s.handleFileCompress)))
+	mux.HandleFunc("POST /api/v1/files/extract", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.requireFiles(s.handleFileExtract)))
+	mux.HandleFunc("DELETE /api/v1/files", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.requireFiles(s.handleDeleteFile)))
 
 	// Public ACME HTTP-01 challenge responder (must be reachable by the CA).
 	mux.HandleFunc("GET /.well-known/acme-challenge/{token}", s.handleACMEChallenge)

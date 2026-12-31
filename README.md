@@ -10,7 +10,7 @@ Built as a single Go binary that serves both the REST API and the React control 
 │                                                              │
 │  /            → React + TS + Vite SPA (web/dist)             │
 │  /api/v1/*    → REST API (auth, domains, vhost generator,    │
-│                 metrics, audit, users, processes)            │
+│                 metrics, audit, users, processes, files)     │
 │  /api/v1/ws/metrics → live telemetry WebSocket stream        │
 │  /health      → liveness/readiness probe                     │
 │                                                              │
@@ -23,6 +23,7 @@ Built as a single Go binary that serves both the REST API and the React control 
 │  internal/sysagent   /proc telemetry (CPU, mem, disk, net)   │
 │                      + process explorer collector            │
 │  internal/certs      X.509 PEM parsing, self-signed issuance │
+│  internal/files      jailed file manager + archive handling │
 │  internal/domain     entities + validation rules             │
 │  internal/config     env-driven configuration                │
 └──────────────────────────────────────────────────────────────┘
@@ -35,6 +36,11 @@ Built as a single Go binary that serves both the REST API and the React control 
   `expired` status, renew self-signed certs, and register ACME HTTP-01 challenges served
   publicly at `/.well-known/acme-challenge/{token}`. Private keys are never returned by
   the API. See [`docs/CERTIFICATES.md`](docs/CERTIFICATES.md).
+- **File manager** — browse, upload, download, edit, rename, chmod, compress and extract
+  files under a single jailed root (`OPSBAY_FILES_ROOT`). Paths are relative to the root and
+  anything that escapes it — `..`, absolute paths, NUL bytes or symlinks pointing outside —
+  is refused; archive extraction rejects zip-slip / tar path-traversal entries. `viewer` is
+  read-only and every mutation is audited. See [`docs/FILES.md`](docs/FILES.md).
 - **Web server config generator** — renders Nginx or Caddy virtual-host configs from a
   domain record (`GET /api/v1/domains/{id}/vhost`), with a structural validator and a
   safe reload hook (`GET /api/v1/webserver/status`). Dry-run by default: OpsBay never
@@ -99,6 +105,7 @@ store so the panel always boots — useful for previews, CI and tests.
 | `OPSBAY_CADDY_BIN` | `caddy` | Caddy binary name or absolute path |
 | `OPSBAY_NGINX_SITES_DIR` | `/etc/nginx/conf.d` | Nginx vhost drop-in directory |
 | `OPSBAY_CADDY_SITES_DIR` | `/etc/caddy/sites` | Caddy site directory |
+| `OPSBAY_FILES_ROOT` | `/tmp/opsbay-data/files` | File-manager root. Every `/api/v1/files*` path is resolved inside it; anything that escapes is refused |
 
 ## API
 
@@ -123,6 +130,12 @@ See [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md). Summary:
 | `POST` | `/api/v1/certificates/{id}/renew`, `/api/v1/certificates/{id}/challenge` | `admin`, `operator` |
 | `DELETE` | `/api/v1/certificates/{id}` | `admin`, `operator` |
 | `GET` | `/.well-known/acme-challenge/{token}` (ACME HTTP-01 responder) | public |
+| `GET` | `/api/v1/files`, `/api/v1/files/stat`, `/api/v1/files/content` | any authenticated |
+| `GET` | `/api/v1/files/download`, `/api/v1/files/usage` | any authenticated |
+| `PUT` | `/api/v1/files/content` (write text file) | `admin`, `operator` |
+| `POST` | `/api/v1/files/mkdir`, `/api/v1/files/rename`, `/api/v1/files/chmod` | `admin`, `operator` |
+| `POST` | `/api/v1/files/upload`, `/api/v1/files/compress`, `/api/v1/files/extract` | `admin`, `operator` |
+| `DELETE` | `/api/v1/files?path=&recursive=1` | `admin`, `operator` |
 | `POST`/`PATCH`/`DELETE` | `/api/v1/domains[/{id}]` | `admin`, `operator` |
 | `GET` | `/api/v1/audit` | any authenticated |
 | `GET`/`POST` | `/api/v1/users` | `admin` only |
@@ -144,6 +157,9 @@ Auth: `Authorization: Bearer <jwt>` (an `opsbay_session` HttpOnly cookie is also
 - Role checks enforced server-side via middleware on every mutating route.
 - Strict JSON decoding (`DisallowUnknownFields`, 1 MiB body cap).
 - Input validation: hostname regex, absolute + traversal-free document roots, PHP version, roles.
+- File-manager paths are resolved inside a single root jail (`OPSBAY_FILES_ROOT`): `..`, NUL
+  bytes, absolute paths and symlinks that escape the root are rejected, archive entries are
+  validated before extraction (no zip-slip), and reads / writes / uploads are size-capped.
 - Security headers (`nosniff`, `X-Frame-Options: DENY`, referrer policy, permissions policy).
 - No shell interpolation anywhere; the system agent reads `/proc` and `/sys` directly.
 - Generated web server configs are validated before rendering (domain, document root,
@@ -175,5 +191,9 @@ The certificate manager landed next: `GET /api/v1/certificates` lists imported,
 self-signed and ACME certificates with expiry monitoring, and
 `GET /.well-known/acme-challenge/{token}` answers HTTP-01 validation requests.
 
-Remaining milestones: ACME account/order automation, file manager, database manager,
+The file manager landed next: `/api/v1/files*` browses, uploads, downloads, edits,
+renames, chmods, compresses and extracts files under a single jailed root, with a
+`/files` page in the control panel.
+
+Remaining milestones: ACME account/order automation, database manager,
 cron manager, firewall manager, backups, Docker app store, DNS zone editor and 2FA.
