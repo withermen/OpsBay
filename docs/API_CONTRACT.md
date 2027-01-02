@@ -688,3 +688,174 @@ may call it.
 Errors: 401 `unauthorized`. Backed by `idx_audit_events_created_at`,
 `idx_audit_events_actor` and `idx_audit_events_action`
 (`migrations/0004_api_keys_totp.up.sql`).
+
+---
+
+## Cron & scheduled tasks
+
+Scheduled task manager: store 5-field cron jobs, validate expressions, run jobs
+on demand, and inspect execution history with captured stdout/stderr. See
+[`docs/CRON.md`](CRON.md) for the full reference.
+
+### CronJob
+
+```json
+{
+  "id": "cj_9f2a1b7c3d4e5f60",
+  "name": "nightly backup",
+  "description": "dumps the database",
+  "schedule": "0 3 * * *",
+  "command": "pg_dump opsbay | gzip > /backups/opsbay.gz",
+  "working_dir": "/srv",
+  "timeout_seconds": 120,
+  "enabled": true,
+  "created_by": "admin",
+  "created_at": "2027-01-02T03:00:00Z",
+  "updated_at": "2027-01-02T03:00:00Z",
+  "last_run_at": "2027-01-02T03:00:02Z",
+  "last_status": "success",
+  "last_duration_ms": 1840,
+  "run_count": 12,
+  "fail_count": 1,
+  "next_run_at": "2027-01-03T03:00:00Z"
+}
+```
+
+`last_status` is `""` (never run), `success`, `failed` or `timeout`.
+`next_run_at` is computed on read and is `null` for a disabled job.
+
+### CronRun
+
+```json
+{
+  "id": "cr_1a2b3c4d5e6f7a8b",
+  "job_id": "cj_9f2a1b7c3d4e5f60",
+  "job_name": "nightly backup",
+  "trigger": "manual",
+  "status": "success",
+  "exit_code": 0,
+  "started_at": "2027-01-02T03:00:00Z",
+  "finished_at": "2027-01-02T03:00:02Z",
+  "duration_ms": 1840,
+  "stdout": "dumped 4213 rows\n",
+  "stderr": "",
+  "truncated": false,
+  "actor": "admin"
+}
+```
+
+`trigger` is `schedule` (fired by the scheduler, `actor` = `scheduler`) or
+`manual` (run-now, `actor` = the calling username). Each stream is capped at
+64 KiB; `truncated` is true when either stream overflowed.
+
+### `GET /api/v1/cron/jobs`
+
+Any authenticated role. Returns `{ "items": [CronJob], "total": 2 }`, ordered by
+name (case-insensitive).
+
+### `POST /api/v1/cron/jobs`
+
+Roles: admin, operator.
+
+```json
+{
+  "name": "nightly backup",
+  "schedule": "0 3 * * *",
+  "command": "pg_dump opsbay | gzip > /backups/opsbay.gz",
+  "description": "dumps the database",
+  "working_dir": "/srv",
+  "timeout_seconds": 120,
+  "enabled": true
+}
+```
+
+Only `name`, `schedule` and `command` are required; `timeout_seconds` defaults
+to 60 (max 3600) and `enabled` to true. The schedule is validated and stored in
+canonical form. Returns `201 { "job": CronJob }`.
+
+Errors: `400 invalid_input` (missing field / timeout out of range),
+`400 invalid_schedule` (unparseable or unsatisfiable expression),
+`409 conflict` (a job with that name already exists).
+
+### `GET /api/v1/cron/jobs/{id}`
+
+Any authenticated role. Returns `{ "job": CronJob }`; `404 not_found`.
+
+### `PATCH /api/v1/cron/jobs/{id}`
+
+Roles: admin, operator. Partial update — send only the fields to change:
+
+```json
+{ "enabled": false }
+```
+
+Returns `{ "job": CronJob }`. Toggling `enabled` writes a
+`cron.job.enable` / `cron.job.disable` audit event; other edits write
+`cron.job.update`.
+
+### `DELETE /api/v1/cron/jobs/{id}`
+
+Roles: admin, operator. Deletes the job **and its run history** (cascade).
+Returns `{ "ok": true }`; `404 not_found`.
+
+### `POST /api/v1/cron/jobs/{id}/run`
+
+Roles: admin, operator. Executes the job immediately (no request body) and
+returns the finished run: `{ "run": CronRun }`. The request blocks until the
+command completes or its timeout expires.
+
+Errors: `409 cron_exec_disabled` (execution is turned off server-side),
+`409 job_running` (the job is already executing), `404 not_found`.
+
+### `GET /api/v1/cron/runs`
+
+Any authenticated role. Query params: `job_id`, `status`
+(`success|failed|timeout`), `limit` (default 50, max 500), `offset`.
+
+```json
+{ "items": [CronRun], "total": 12, "limit": 50, "offset": 0 }
+```
+
+Newest-first. `total` counts matches before limit/offset. An unknown `status`
+yields `400 invalid_input`.
+
+### `GET /api/v1/cron/runs/{id}`
+
+Any authenticated role. Returns `{ "run": CronRun }`; `404 not_found`.
+
+### `POST /api/v1/cron/validate`
+
+Any authenticated role. Body `{ "schedule": "*/30 * * * *" }`. Always `200`:
+
+```json
+{
+  "valid": true,
+  "normalized": "0,30 * * * *",
+  "error": "",
+  "next_runs": ["2027-01-02T03:30:00Z", "2027-01-02T04:00:00Z"]
+}
+```
+
+On failure `valid` is false, `error` explains why, and `next_runs` is `[]`.
+
+### `GET /api/v1/cron/summary`
+
+Any authenticated role.
+
+```json
+{
+  "total_jobs": 3,
+  "enabled_jobs": 2,
+  "total_runs": 18,
+  "failed_runs": 2,
+  "next_run_at": "2027-01-03T03:00:00Z"
+}
+```
+
+`failed_runs` counts both `failed` and `timeout` runs. `next_run_at` is the
+earliest upcoming fire time across enabled jobs (`null` when none).
+
+### Audit events
+
+`cron.job.create`, `cron.job.update`, `cron.job.enable`, `cron.job.disable`,
+`cron.job.delete`, `cron.job.run` — target is the job name.

@@ -31,6 +31,11 @@ Built as a single Go binary that serves both the REST API and the React control 
 
 ## Features
 
+- **Cron & scheduled tasks** — store 5-field cron jobs, validate expressions with a live
+  next-run preview, run jobs on demand, and inspect execution history with captured
+  stdout/stderr (capped at 64 KiB per stream). An in-process scheduler fires due jobs once
+  per matching minute; `OPSBAY_CRON_EXEC_ENABLED=false` puts it in read-only mode. See
+  [`docs/CRON.md`](docs/CRON.md).
 - **SSL / TLS certificate manager** — import PEM bundles, issue self-signed certificates
   (real ECDSA P-256 via `crypto/x509`), track expiry with derived `valid` / `expiring` /
   `expired` status, renew self-signed certs, and register ACME HTTP-01 challenges served

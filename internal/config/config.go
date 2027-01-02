@@ -38,6 +38,18 @@ type Config struct {
 	FilesMaxUploadBytes int64
 	// Renewal holds the certificate auto-renewal scheduler configuration.
 	Renewal RenewalConfig
+	// Cron holds the scheduled-task runner configuration.
+	Cron CronConfig
+}
+
+// CronConfig configures the in-process cron scheduler.
+type CronConfig struct {
+	// ExecEnabled gates actually running job commands. Reads always work.
+	ExecEnabled bool
+	// Tick is how often the scheduler checks for due jobs.
+	Tick time.Duration
+	// OutputBytes caps each captured stdout/stderr stream.
+	OutputBytes int
 }
 
 // RenewalConfig configures the certificate auto-renewal scheduler and ACME.
@@ -97,6 +109,11 @@ func Load() Config {
 			WindowDays:       envInt("OPSBAY_RENEWAL_WINDOW_DAYS", 30),
 			ACMEDirectoryURL: envStr("OPSBAY_ACME_DIRECTORY_URL", ""),
 			ACMEContactEmail: envStr("OPSBAY_ACME_CONTACT_EMAIL", ""),
+		},
+		Cron: CronConfig{
+			ExecEnabled: envBool("OPSBAY_CRON_EXEC_ENABLED", true),
+			Tick:        time.Duration(envInt("OPSBAY_CRON_TICK_SECONDS", 30)) * time.Second,
+			OutputBytes: envInt("OPSBAY_CRON_MAX_OUTPUT_KB", 64) << 10,
 		},
 	}
 	if cfg.MetricsInterval < time.Second {

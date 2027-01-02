@@ -14,6 +14,7 @@ interface NavEntry {
     | 'nav.domains'
     | 'nav.files'
     | 'nav.certificates'
+    | 'nav.cron'
     | 'nav.processes'
     | 'nav.audit'
     | 'nav.apiKeys'
@@ -29,6 +30,7 @@ const NAV: NavEntry[] = [
   { to: '/domains', labelKey: 'nav.domains', icon: 'domains' },
   { to: '/files', labelKey: 'nav.files', icon: 'files' },
   { to: '/certificates', labelKey: 'nav.certificates', icon: 'lock' },
+  { to: '/cron', labelKey: 'nav.cron', icon: 'processes' },
   { to: '/processes', labelKey: 'nav.processes', icon: 'processes' },
   { to: '/audit', labelKey: 'nav.audit', icon: 'audit' },
   { to: '/api-keys', labelKey: 'nav.apiKeys', icon: 'key' },

@@ -22,6 +22,8 @@ type MemoryStore struct {
 	certificates map[string]*domain.Certificate
 	apiKeys      map[string]*domain.APIKey
 	renewals     []domain.RenewalRecord
+	cronJobs     map[string]*domain.CronJob
+	cronRuns     []domain.CronRun
 }
 
 // NewMemoryStore returns an empty in-memory store.
@@ -34,6 +36,7 @@ func NewMemoryStore() *MemoryStore {
 		metrics:      make([]domain.Metrics, 0, 256),
 		certificates: make(map[string]*domain.Certificate),
 		apiKeys:      make(map[string]*domain.APIKey),
+		cronJobs:     make(map[string]*domain.CronJob),
 	}
 }
 
@@ -45,6 +48,7 @@ func (s *MemoryStore) Metrics() MetricsRepository          { return &memMetrics{
 func (s *MemoryStore) Certificates() CertificateRepository { return &memCertificates{s} }
 func (s *MemoryStore) APIKeys() APIKeyRepository           { return &memAPIKeys{s} }
 func (s *MemoryStore) Renewals() RenewalRepository         { return &memRenewals{s} }
+func (s *MemoryStore) Cron() CronRepository                { return &memCron{s} }
 func (s *MemoryStore) Ping(context.Context) error          { return nil }
 func (s *MemoryStore) Close() error                        { return nil }
 func (s *MemoryStore) Kind() string                        { return "memory" }
@@ -616,6 +620,171 @@ func (r *memRenewals) Count(_ context.Context, f RenewalFilter) (int, error) {
 	n := 0
 	for i := range r.s.renewals {
 		if renewalMatches(&r.s.renewals[i], f) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// ---- cron jobs & runs ----
+
+type memCron struct{ s *MemoryStore }
+
+func (r *memCron) CreateJob(_ context.Context, j *domain.CronJob) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	for _, existing := range r.s.cronJobs {
+		if strings.EqualFold(existing.Name, j.Name) {
+			return domain.ErrConflict
+		}
+	}
+	cp := *j
+	r.s.cronJobs[cp.ID] = &cp
+	return nil
+}
+
+func (r *memCron) GetJob(_ context.Context, id string) (*domain.CronJob, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	j, ok := r.s.cronJobs[id]
+	if !ok {
+		return nil, domain.ErrNotFound
+	}
+	cp := *j
+	return &cp, nil
+}
+
+func (r *memCron) GetJobByName(_ context.Context, name string) (*domain.CronJob, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	for _, j := range r.s.cronJobs {
+		if strings.EqualFold(j.Name, name) {
+			cp := *j
+			return &cp, nil
+		}
+	}
+	return nil, domain.ErrNotFound
+}
+
+func (r *memCron) ListJobs(_ context.Context) ([]domain.CronJob, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	out := make([]domain.CronJob, 0, len(r.s.cronJobs))
+	for _, j := range r.s.cronJobs {
+		out = append(out, *j)
+	}
+	sort.Slice(out, func(i, k int) bool {
+		a, b := strings.ToLower(out[i].Name), strings.ToLower(out[k].Name)
+		if a == b {
+			return out[i].ID < out[k].ID
+		}
+		return a < b
+	})
+	return out, nil
+}
+
+func (r *memCron) UpdateJob(_ context.Context, j *domain.CronJob) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	if _, ok := r.s.cronJobs[j.ID]; !ok {
+		return domain.ErrNotFound
+	}
+	for id, existing := range r.s.cronJobs {
+		if id != j.ID && strings.EqualFold(existing.Name, j.Name) {
+			return domain.ErrConflict
+		}
+	}
+	cp := *j
+	r.s.cronJobs[cp.ID] = &cp
+	return nil
+}
+
+func (r *memCron) DeleteJob(_ context.Context, id string) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	if _, ok := r.s.cronJobs[id]; !ok {
+		return domain.ErrNotFound
+	}
+	delete(r.s.cronJobs, id)
+	// Cascade: drop the job's run history.
+	kept := r.s.cronRuns[:0]
+	for _, run := range r.s.cronRuns {
+		if run.JobID != id {
+			kept = append(kept, run)
+		}
+	}
+	r.s.cronRuns = kept
+	return nil
+}
+
+func (r *memCron) CreateRun(_ context.Context, run *domain.CronRun) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	r.s.cronRuns = append(r.s.cronRuns, *run)
+	return nil
+}
+
+func (r *memCron) GetRun(_ context.Context, id string) (*domain.CronRun, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	for i := range r.s.cronRuns {
+		if r.s.cronRuns[i].ID == id {
+			cp := r.s.cronRuns[i]
+			return &cp, nil
+		}
+	}
+	return nil, domain.ErrNotFound
+}
+
+// cronRunMatches applies the filter predicates shared by ListRuns and CountRuns.
+func cronRunMatches(run *domain.CronRun, f CronRunFilter) bool {
+	if f.JobID != "" && run.JobID != f.JobID {
+		return false
+	}
+	if f.Status != "" && run.Status != f.Status {
+		return false
+	}
+	return true
+}
+
+func (r *memCron) ListRuns(_ context.Context, f CronRunFilter) ([]domain.CronRun, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	matched := make([]domain.CronRun, 0, len(r.s.cronRuns))
+	for i := range r.s.cronRuns {
+		if cronRunMatches(&r.s.cronRuns[i], f) {
+			matched = append(matched, r.s.cronRuns[i])
+		}
+	}
+	sort.SliceStable(matched, func(i, j int) bool {
+		return matched[i].StartedAt.After(matched[j].StartedAt)
+	})
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	offset := f.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	if offset >= len(matched) {
+		return []domain.CronRun{}, nil
+	}
+	end := offset + limit
+	if end > len(matched) {
+		end = len(matched)
+	}
+	out := make([]domain.CronRun, end-offset)
+	copy(out, matched[offset:end])
+	return out, nil
+}
+
+func (r *memCron) CountRuns(_ context.Context, f CronRunFilter) (int, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	n := 0
+	for i := range r.s.cronRuns {
+		if cronRunMatches(&r.s.cronRuns[i], f) {
 			n++
 		}
 	}

@@ -449,6 +449,94 @@ export interface TotpEnableResponse {
   recovery_codes: string[];
 }
 
+/* ------------------------------------------------------------------ */
+/* Cron & scheduled tasks                                              */
+/* ------------------------------------------------------------------ */
+
+export type CronRunStatus = '' | 'success' | 'failed' | 'timeout';
+export type CronRunTrigger = 'schedule' | 'manual';
+
+export interface CronJob {
+  id: string;
+  name: string;
+  description: string;
+  schedule: string;
+  command: string;
+  working_dir: string;
+  timeout_seconds: number;
+  enabled: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  last_run_at: string | null;
+  last_status: CronRunStatus;
+  last_duration_ms: number;
+  run_count: number;
+  fail_count: number;
+  next_run_at: string | null;
+}
+
+export interface CronRun {
+  id: string;
+  job_id: string;
+  job_name: string;
+  trigger: CronRunTrigger;
+  status: Exclude<CronRunStatus, ''>;
+  exit_code: number;
+  started_at: string;
+  finished_at: string;
+  duration_ms: number;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+  actor: string;
+}
+
+export interface CronJobListResponse {
+  items: CronJob[];
+  total: number;
+}
+
+export interface CronJobResponse {
+  job: CronJob;
+}
+
+export interface CronRunListResponse {
+  items: CronRun[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface CronRunResponse {
+  run: CronRun;
+}
+
+export interface CronValidateResponse {
+  valid: boolean;
+  normalized: string;
+  error: string;
+  next_runs: string[];
+}
+
+export interface CronSummary {
+  total_jobs: number;
+  enabled_jobs: number;
+  total_runs: number;
+  failed_runs: number;
+  next_run_at: string | null;
+}
+
+export interface CronJobPayload {
+  name: string;
+  schedule: string;
+  command: string;
+  description?: string;
+  working_dir?: string;
+  timeout_seconds?: number;
+  enabled?: boolean;
+}
+
 /** Shape of the JSON error envelope returned by the API. */
 export interface ApiErrorEnvelope {
   error?: {

@@ -123,6 +123,36 @@ type RenewalRepository interface {
 	Count(ctx context.Context, filter RenewalFilter) (int, error)
 }
 
+// CronRunFilter narrows a cron run-history query.
+type CronRunFilter struct {
+	// JobID restricts results to one job ("" = all).
+	JobID string
+	// Status restricts results to one run status ("" = all).
+	Status string
+	// Limit caps the number of returned rows (default 50, max 500).
+	Limit int
+	// Offset skips the first N matching rows (newest first).
+	Offset int
+}
+
+// CronRepository persists scheduled jobs and their execution history.
+type CronRepository interface {
+	CreateJob(ctx context.Context, j *domain.CronJob) error
+	GetJob(ctx context.Context, id string) (*domain.CronJob, error)
+	GetJobByName(ctx context.Context, name string) (*domain.CronJob, error)
+	// ListJobs returns jobs ordered by name (case-insensitive).
+	ListJobs(ctx context.Context) ([]domain.CronJob, error)
+	UpdateJob(ctx context.Context, j *domain.CronJob) error
+	DeleteJob(ctx context.Context, id string) error
+
+	CreateRun(ctx context.Context, r *domain.CronRun) error
+	GetRun(ctx context.Context, id string) (*domain.CronRun, error)
+	// ListRuns returns runs newest-first.
+	ListRuns(ctx context.Context, filter CronRunFilter) ([]domain.CronRun, error)
+	// CountRuns returns the number of runs matching the filter predicates.
+	CountRuns(ctx context.Context, filter CronRunFilter) (int, error)
+}
+
 // Store aggregates every repository used by the service layer.
 type Store interface {
 	Users() UserRepository
@@ -133,6 +163,7 @@ type Store interface {
 	Certificates() CertificateRepository
 	APIKeys() APIKeyRepository
 	Renewals() RenewalRepository
+	Cron() CronRepository
 	// Ping verifies backend connectivity (used by readiness probes).
 	Ping(ctx context.Context) error
 	// Close releases backend resources.

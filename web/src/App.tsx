@@ -4,6 +4,7 @@ import { EmptyState } from './components/EmptyState';
 import { ApiKeysPage } from './pages/ApiKeysPage';
 import { AuditPage } from './pages/AuditPage';
 import { CertificatesPage } from './pages/CertificatesPage';
+import { CronPage } from './pages/CronPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DomainsPage } from './pages/DomainsPage';
 import { FilesPage } from './pages/FilesPage';
@@ -85,6 +86,7 @@ export default function App() {
                 <Route path="/domains" element={<DomainsPage />} />
                 <Route path="/files" element={<FilesPage />} />
                 <Route path="/certificates" element={<CertificatesPage />} />
+                <Route path="/cron" element={<CronPage />} />
                 <Route path="/processes" element={<ProcessesPage />} />
                 <Route path="/audit" element={<AuditPage />} />
                 <Route path="/api-keys" element={<ApiKeysPage />} />

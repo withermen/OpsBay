@@ -2327,3 +2327,226 @@ kbd,
   white-space: nowrap;
   vertical-align: bottom;
 }
+
+/* ------------------------------------------------------------------ */
+/* Cron & scheduled tasks                                              */
+/* ------------------------------------------------------------------ */
+
+.cron-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.cron-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.cron-tile__label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.cron-tile__value {
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cron-tile__value--success {
+  color: var(--success);
+}
+
+.cron-tile__value--danger {
+  color: var(--danger);
+}
+
+.cron-tile__value--info {
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.cron-desc {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+}
+
+.cron-schedule {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.cron-command {
+  display: inline-block;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.cron-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.cron-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.cron-filters .input {
+  min-width: 130px;
+}
+
+.cron-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cron-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.cron-builder__label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.cron-builder__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cron-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.cron-chip:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.cron-chip.is-active {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent);
+}
+
+.cron-builder__fields {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cron-builder__field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cron-builder__field-label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.cron-builder__select {
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.cron-run-row {
+  cursor: pointer;
+}
+
+.cron-output-row > td {
+  padding: 0;
+  background: var(--surface-2);
+}
+
+.cron-output {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.cron-output__block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cron-output__label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.cron-output__pre {
+  margin: 0;
+  padding: 10px;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cron-output__note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--warning);
+}
+
+@media (max-width: 720px) {
+  .cron-builder__fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

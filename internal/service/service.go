@@ -22,12 +22,14 @@ type Service struct {
 	now        func() time.Time
 	challenges *challengeStore
 	acme       ACMEConfig
+	cron       cronState
 }
 
 // New builds a Service.
 func New(store repository.Store, tokens *auth.TokenIssuer) *Service {
 	s := &Service{store: store, tokens: tokens, now: time.Now}
 	s.challenges = newChallengeStore(func() time.Time { return s.now() })
+	s.cron = cronState{exec: ShellExecutor{}, running: make(map[string]bool)}
 	return s
 }
 

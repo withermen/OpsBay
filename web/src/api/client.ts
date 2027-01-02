@@ -11,6 +11,13 @@ import type {
   CertificateSummary,
   Certificate,
   CreateUserPayload,
+  CronJobListResponse,
+  CronJobPayload,
+  CronJobResponse,
+  CronRunListResponse,
+  CronRunResponse,
+  CronSummary,
+  CronValidateResponse,
   Domain,
   DomainPatch,
   DomainPayload,
@@ -397,6 +404,48 @@ export const endpoints = {
       method: 'POST',
       body: payload,
     }),
+
+  /* ---------------------------------------------------------------- */
+  /* Cron & scheduled tasks                                            */
+  /* ---------------------------------------------------------------- */
+
+  cronJobs: (signal?: AbortSignal) =>
+    request<CronJobListResponse>(`${API_PREFIX}/cron/jobs`, { signal }),
+  createCronJob: (payload: CronJobPayload) =>
+    request<CronJobResponse>(`${API_PREFIX}/cron/jobs`, { method: 'POST', body: payload }),
+  cronJob: (id: string, signal?: AbortSignal) =>
+    request<CronJobResponse>(`${API_PREFIX}/cron/jobs/${encodeURIComponent(id)}`, { signal }),
+  updateCronJob: (id: string, payload: Partial<CronJobPayload>) =>
+    request<CronJobResponse>(`${API_PREFIX}/cron/jobs/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: payload,
+    }),
+  deleteCronJob: (id: string) =>
+    request<OkResponse>(`${API_PREFIX}/cron/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  runCronJob: (id: string) =>
+    request<CronRunResponse>(`${API_PREFIX}/cron/jobs/${encodeURIComponent(id)}/run`, { method: 'POST' }),
+  cronRuns: (
+    params: { job_id?: string; status?: string; limit?: number; offset?: number } = {},
+    signal?: AbortSignal,
+  ) =>
+    request<CronRunListResponse>(`${API_PREFIX}/cron/runs`, {
+      query: {
+        job_id: params.job_id || undefined,
+        status: params.status || undefined,
+        limit: params.limit,
+        offset: params.offset,
+      },
+      signal,
+    }),
+  cronRun: (id: string, signal?: AbortSignal) =>
+    request<CronRunResponse>(`${API_PREFIX}/cron/runs/${encodeURIComponent(id)}`, { signal }),
+  validateCron: (schedule: string) =>
+    request<CronValidateResponse>(`${API_PREFIX}/cron/validate`, {
+      method: 'POST',
+      body: { schedule },
+    }),
+  cronSummary: (signal?: AbortSignal) =>
+    request<CronSummary>(`${API_PREFIX}/cron/summary`, { signal }),
 
   /* ---------------------------------------------------------------- */
   /* File manager                                                      */

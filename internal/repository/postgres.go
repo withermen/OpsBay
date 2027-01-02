@@ -54,8 +54,9 @@ func (s *PostgresStore) APIKeys() APIKeyRepository { return &pgAPIKeys{s.pool} }
 func (s *PostgresStore) Renewals() RenewalRepository {
 	return &pgRenewals{s.pool}
 }
-func (s *PostgresStore) Kind() string { return "postgres" }
-func (s *PostgresStore) Close() error { s.pool.Close(); return nil }
+func (s *PostgresStore) Cron() CronRepository { return &pgCron{s.pool} }
+func (s *PostgresStore) Kind() string         { return "postgres" }
+func (s *PostgresStore) Close() error         { s.pool.Close(); return nil }
 
 func (s *PostgresStore) Ping(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -652,5 +653,170 @@ func (r *pgRenewals) Count(ctx context.Context, f RenewalFilter) (int, error) {
 	where, args := renewalWhere(f)
 	var n int
 	err := r.pool.QueryRow(ctx, `SELECT count(*) FROM certificate_renewals`+where, args...).Scan(&n)
+	return n, mapPGError(err)
+}
+
+// ---- cron jobs & runs ----
+
+type pgCron struct{ pool *pgxpool.Pool }
+
+const cronJobColumns = `id, name, description, schedule, command, working_dir, timeout_seconds,
+	enabled, created_by, created_at, updated_at, last_run_at, last_status, last_duration_ms,
+	run_count, fail_count`
+
+func scanCronJob(row pgx.Row) (*domain.CronJob, error) {
+	var j domain.CronJob
+	err := row.Scan(&j.ID, &j.Name, &j.Description, &j.Schedule, &j.Command, &j.WorkingDir,
+		&j.TimeoutSeconds, &j.Enabled, &j.CreatedBy, &j.CreatedAt, &j.UpdatedAt, &j.LastRunAt,
+		&j.LastStatus, &j.LastDurationMs, &j.RunCount, &j.FailCount)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	return &j, nil
+}
+
+func (r *pgCron) CreateJob(ctx context.Context, j *domain.CronJob) error {
+	const q = `INSERT INTO cron_jobs (` + cronJobColumns + `)
+	           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`
+	_, err := r.pool.Exec(ctx, q, j.ID, j.Name, j.Description, j.Schedule, j.Command, j.WorkingDir,
+		j.TimeoutSeconds, j.Enabled, j.CreatedBy, j.CreatedAt, j.UpdatedAt, j.LastRunAt,
+		j.LastStatus, j.LastDurationMs, j.RunCount, j.FailCount)
+	return mapPGError(err)
+}
+
+func (r *pgCron) GetJob(ctx context.Context, id string) (*domain.CronJob, error) {
+	q := `SELECT ` + cronJobColumns + ` FROM cron_jobs WHERE id=$1`
+	return scanCronJob(r.pool.QueryRow(ctx, q, id))
+}
+
+func (r *pgCron) GetJobByName(ctx context.Context, name string) (*domain.CronJob, error) {
+	q := `SELECT ` + cronJobColumns + ` FROM cron_jobs WHERE lower(name)=lower($1)`
+	return scanCronJob(r.pool.QueryRow(ctx, q, name))
+}
+
+func (r *pgCron) ListJobs(ctx context.Context) ([]domain.CronJob, error) {
+	q := `SELECT ` + cronJobColumns + ` FROM cron_jobs ORDER BY lower(name), id`
+	rows, err := r.pool.Query(ctx, q)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+	out := make([]domain.CronJob, 0, 16)
+	for rows.Next() {
+		j, err := scanCronJob(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *j)
+	}
+	return out, mapPGError(rows.Err())
+}
+
+func (r *pgCron) UpdateJob(ctx context.Context, j *domain.CronJob) error {
+	const q = `UPDATE cron_jobs SET name=$2, description=$3, schedule=$4, command=$5,
+	           working_dir=$6, timeout_seconds=$7, enabled=$8, updated_at=$9, last_run_at=$10,
+	           last_status=$11, last_duration_ms=$12, run_count=$13, fail_count=$14
+	           WHERE id=$1`
+	tag, err := r.pool.Exec(ctx, q, j.ID, j.Name, j.Description, j.Schedule, j.Command,
+		j.WorkingDir, j.TimeoutSeconds, j.Enabled, j.UpdatedAt, j.LastRunAt, j.LastStatus,
+		j.LastDurationMs, j.RunCount, j.FailCount)
+	if err != nil {
+		return mapPGError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (r *pgCron) DeleteJob(ctx context.Context, id string) error {
+	tag, err := r.pool.Exec(ctx, `DELETE FROM cron_jobs WHERE id=$1`, id)
+	if err != nil {
+		return mapPGError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+const cronRunColumns = `id, job_id, job_name, trigger, status, exit_code, started_at,
+	finished_at, duration_ms, stdout, stderr, truncated, actor`
+
+func scanCronRun(row pgx.Row) (*domain.CronRun, error) {
+	var run domain.CronRun
+	err := row.Scan(&run.ID, &run.JobID, &run.JobName, &run.Trigger, &run.Status, &run.ExitCode,
+		&run.StartedAt, &run.FinishedAt, &run.DurationMs, &run.Stdout, &run.Stderr,
+		&run.Truncated, &run.Actor)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	return &run, nil
+}
+
+func (r *pgCron) CreateRun(ctx context.Context, run *domain.CronRun) error {
+	const q = `INSERT INTO cron_runs (` + cronRunColumns + `)
+	           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`
+	_, err := r.pool.Exec(ctx, q, run.ID, run.JobID, run.JobName, run.Trigger, run.Status,
+		run.ExitCode, run.StartedAt, run.FinishedAt, run.DurationMs, run.Stdout, run.Stderr,
+		run.Truncated, run.Actor)
+	return mapPGError(err)
+}
+
+func (r *pgCron) GetRun(ctx context.Context, id string) (*domain.CronRun, error) {
+	q := `SELECT ` + cronRunColumns + ` FROM cron_runs WHERE id=$1`
+	return scanCronRun(r.pool.QueryRow(ctx, q, id))
+}
+
+func cronRunWhere(f CronRunFilter) (string, []any) {
+	where := " WHERE 1=1"
+	args := make([]any, 0, 3)
+	if f.JobID != "" {
+		args = append(args, f.JobID)
+		where += fmt.Sprintf(" AND job_id=$%d", len(args))
+	}
+	if f.Status != "" {
+		args = append(args, f.Status)
+		where += fmt.Sprintf(" AND status=$%d", len(args))
+	}
+	return where, args
+}
+
+func (r *pgCron) ListRuns(ctx context.Context, f CronRunFilter) ([]domain.CronRun, error) {
+	where, args := cronRunWhere(f)
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	offset := f.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	args = append(args, limit, offset)
+	q := `SELECT ` + cronRunColumns + ` FROM cron_runs` + where +
+		fmt.Sprintf(" ORDER BY started_at DESC, id DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args))
+	rows, err := r.pool.Query(ctx, q, args...)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+	out := make([]domain.CronRun, 0, limit)
+	for rows.Next() {
+		run, err := scanCronRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *run)
+	}
+	return out, mapPGError(rows.Err())
+}
+
+func (r *pgCron) CountRuns(ctx context.Context, f CronRunFilter) (int, error) {
+	where, args := cronRunWhere(f)
+	var n int
+	err := r.pool.QueryRow(ctx, `SELECT count(*) FROM cron_runs`+where, args...).Scan(&n)
 	return n, mapPGError(err)
 }

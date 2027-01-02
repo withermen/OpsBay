@@ -126,6 +126,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/certificates/{id}/challenge", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleCreateChallenge))
 	mux.HandleFunc("DELETE /api/v1/certificates/{id}", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleDeleteCertificate))
 
+	// Cron & scheduled tasks (job store, run history, manual run-now)
+	mux.HandleFunc("GET /api/v1/cron/jobs", s.requireAuth(s.handleListCronJobs))
+	mux.HandleFunc("POST /api/v1/cron/jobs", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleCreateCronJob))
+	mux.HandleFunc("GET /api/v1/cron/jobs/{id}", s.requireAuth(s.handleGetCronJob))
+	mux.HandleFunc("PATCH /api/v1/cron/jobs/{id}", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleUpdateCronJob))
+	mux.HandleFunc("DELETE /api/v1/cron/jobs/{id}", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleDeleteCronJob))
+	mux.HandleFunc("POST /api/v1/cron/jobs/{id}/run", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleRunCronJob))
+	mux.HandleFunc("GET /api/v1/cron/runs", s.requireAuth(s.handleListCronRuns))
+	mux.HandleFunc("GET /api/v1/cron/runs/{id}", s.requireAuth(s.handleGetCronRun))
+	mux.HandleFunc("POST /api/v1/cron/validate", s.requireAuth(s.handleValidateCron))
+	mux.HandleFunc("GET /api/v1/cron/summary", s.requireAuth(s.handleCronSummary))
+
 	// File manager (root-jailed browser, editor, upload/download, archives)
 	mux.HandleFunc("GET /api/v1/files", s.requireAuth(s.requireFiles(s.handleListFiles)))
 	mux.HandleFunc("GET /api/v1/files/stat", s.requireAuth(s.requireFiles(s.handleFileStat)))

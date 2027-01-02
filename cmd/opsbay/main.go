@@ -60,6 +60,9 @@ func run(log *slog.Logger) error {
 	server := api.NewServer(cfg, svc, agent, log)
 	go sampleMetrics(ctx, log, svc, agent, server.PublishMetrics, cfg.MetricsInterval)
 	go runRenewalScheduler(ctx, log, svc, cfg.Renewal.Interval, cfg.Renewal.WindowDays)
+	svc.SetCronExecEnabled(cfg.Cron.ExecEnabled)
+	svc.SetCronExecutor(service.ShellExecutor{OutputLimit: cfg.Cron.OutputBytes})
+	go runCronScheduler(ctx, log, svc, cfg.Cron.Tick)
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           server.Handler(),
@@ -156,6 +159,53 @@ func runRenewalScheduler(ctx context.Context, log *slog.Logger, svc *service.Ser
 			return
 		case <-ticker.C:
 			sweep()
+		}
+	}
+}
+
+// runCronScheduler ticks the scheduled-task runner. Each tick fires every
+// enabled job whose cron expression matches the current minute; a job never
+// fires twice in the same minute. A tick <= 0 disables the scheduler.
+func runCronScheduler(ctx context.Context, log *slog.Logger, svc *service.Service, tick time.Duration) {
+	if tick <= 0 {
+		log.Info("cron scheduler disabled")
+		return
+	}
+	if !svc.CronExecEnabled() {
+		log.Info("cron scheduler running in read-only mode (execution disabled)")
+		return
+	}
+	if tick < time.Second {
+		tick = time.Second
+	}
+	run := func() {
+		runs, err := svc.RunDueCronJobs(ctx, time.Now().UTC())
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Warn("cron scheduler tick failed", "error", err)
+			}
+			return
+		}
+		for _, r := range runs {
+			log.Info("cron job executed", "job", r.JobName, "status", r.Status,
+				"exit_code", r.ExitCode, "duration_ms", r.DurationMs)
+		}
+	}
+	// Align the first tick to the next wall-clock tick boundary.
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(5 * time.Second):
+	}
+	run()
+	ticker := time.NewTicker(tick)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			run()
 		}
 	}
 }
