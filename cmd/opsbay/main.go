@@ -44,6 +44,13 @@ func run(log *slog.Logger) error {
 
 	tokens := auth.NewTokenIssuer(cfg.JWTSecret, cfg.TokenTTL)
 	svc := service.New(store, tokens)
+	svc.SetACME(service.ACMEConfig{
+		DirectoryURL: cfg.Renewal.ACMEDirectoryURL,
+		ContactEmail: cfg.Renewal.ACMEContactEmail,
+	})
+	if svc.ACMEConfigured() {
+		log.Info("acme enabled", "directory", cfg.Renewal.ACMEDirectoryURL)
+	}
 
 	if err := svc.EnsureAdmin(ctx, cfg.AdminUsername, cfg.AdminPassword); err != nil {
 		return err
@@ -52,6 +59,7 @@ func run(log *slog.Logger) error {
 	agent := sysagent.New()
 	server := api.NewServer(cfg, svc, agent, log)
 	go sampleMetrics(ctx, log, svc, agent, server.PublishMetrics, cfg.MetricsInterval)
+	go runRenewalScheduler(ctx, log, svc, cfg.Renewal.Interval, cfg.Renewal.WindowDays)
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           server.Handler(),
@@ -104,6 +112,52 @@ func openStore(ctx context.Context, cfg config.Config, log *slog.Logger) (reposi
 	}
 	log.Info("connected to postgres")
 	return pg, nil
+}
+
+// runRenewalScheduler sweeps certificates on a fixed interval and renews those
+// that are due. An interval <= 0 disables the scheduler entirely.
+func runRenewalScheduler(ctx context.Context, log *slog.Logger, svc *service.Service, interval time.Duration, windowDays int) {
+	if interval <= 0 {
+		log.Info("certificate auto-renewal scheduler disabled")
+		return
+	}
+	hooks := service.RenewalHooks{
+		Provision: func(token, keyAuth string) error {
+			svc.RegisterACMEChallenge(token, keyAuth, "")
+			return nil
+		},
+		Release: func(token string) { svc.ReleaseACMEChallenge(token) },
+	}
+	sweep := func() {
+		sum, err := svc.RunRenewals(ctx, windowDays, domain.RenewalTriggerScheduler, "scheduler", "", hooks)
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Warn("certificate renewal sweep failed", "error", err)
+			}
+			return
+		}
+		if sum.Renewed > 0 || sum.Failed > 0 {
+			log.Info("certificate renewal sweep",
+				"scanned", sum.Scanned, "renewed", sum.Renewed, "failed", sum.Failed, "skipped", sum.Skipped)
+		}
+	}
+	// Give the server a moment to come up before the first sweep.
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(15 * time.Second):
+	}
+	sweep()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			sweep()
+		}
+	}
 }
 
 // sampleMetrics records host telemetry on a fixed interval and fans each

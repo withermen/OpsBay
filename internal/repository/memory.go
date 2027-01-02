@@ -21,6 +21,7 @@ type MemoryStore struct {
 	metrics      []domain.Metrics
 	certificates map[string]*domain.Certificate
 	apiKeys      map[string]*domain.APIKey
+	renewals     []domain.RenewalRecord
 }
 
 // NewMemoryStore returns an empty in-memory store.
@@ -43,6 +44,7 @@ func (s *MemoryStore) Sessions() SessionRepository         { return &memSessions
 func (s *MemoryStore) Metrics() MetricsRepository          { return &memMetrics{s} }
 func (s *MemoryStore) Certificates() CertificateRepository { return &memCertificates{s} }
 func (s *MemoryStore) APIKeys() APIKeyRepository           { return &memAPIKeys{s} }
+func (s *MemoryStore) Renewals() RenewalRepository         { return &memRenewals{s} }
 func (s *MemoryStore) Ping(context.Context) error          { return nil }
 func (s *MemoryStore) Close() error                        { return nil }
 func (s *MemoryStore) Kind() string                        { return "memory" }
@@ -551,4 +553,71 @@ func (r *memCertificates) Count(_ context.Context) (int, error) {
 	r.s.mu.RLock()
 	defer r.s.mu.RUnlock()
 	return len(r.s.certificates), nil
+}
+
+// ---- certificate renewals ----
+
+type memRenewals struct{ s *MemoryStore }
+
+func (r *memRenewals) Create(_ context.Context, rec *domain.RenewalRecord) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	r.s.renewals = append(r.s.renewals, *rec)
+	return nil
+}
+
+// renewalMatches applies the filter predicates shared by List and Count.
+func renewalMatches(rec *domain.RenewalRecord, f RenewalFilter) bool {
+	if f.CertificateID != "" && rec.CertificateID != f.CertificateID {
+		return false
+	}
+	if f.Outcome != "" && rec.Outcome != f.Outcome {
+		return false
+	}
+	return true
+}
+
+func (r *memRenewals) List(_ context.Context, f RenewalFilter) ([]domain.RenewalRecord, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	matched := make([]domain.RenewalRecord, 0, len(r.s.renewals))
+	for i := range r.s.renewals {
+		if renewalMatches(&r.s.renewals[i], f) {
+			matched = append(matched, r.s.renewals[i])
+		}
+	}
+	// Newest first; ties broken by insertion order (later index wins).
+	sort.SliceStable(matched, func(i, j int) bool {
+		return matched[i].CreatedAt.After(matched[j].CreatedAt)
+	})
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	offset := f.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	if offset >= len(matched) {
+		return []domain.RenewalRecord{}, nil
+	}
+	end := offset + limit
+	if end > len(matched) {
+		end = len(matched)
+	}
+	out := make([]domain.RenewalRecord, end-offset)
+	copy(out, matched[offset:end])
+	return out, nil
+}
+
+func (r *memRenewals) Count(_ context.Context, f RenewalFilter) (int, error) {
+	r.s.mu.RLock()
+	defer r.s.mu.RUnlock()
+	n := 0
+	for i := range r.s.renewals {
+		if renewalMatches(&r.s.renewals[i], f) {
+			n++
+		}
+	}
+	return n, nil
 }

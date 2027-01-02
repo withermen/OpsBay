@@ -36,6 +36,20 @@ type Config struct {
 	FilesRoot string
 	// FilesMaxUploadBytes caps a single uploaded file.
 	FilesMaxUploadBytes int64
+	// Renewal holds the certificate auto-renewal scheduler configuration.
+	Renewal RenewalConfig
+}
+
+// RenewalConfig configures the certificate auto-renewal scheduler and ACME.
+type RenewalConfig struct {
+	// Interval is how often the scheduler sweeps certificates. 0 disables it.
+	Interval time.Duration
+	// WindowDays is how many days before not_after a certificate becomes due.
+	WindowDays int
+	// ACMEDirectoryURL is the ACME directory (empty disables ACME entirely).
+	ACMEDirectoryURL string
+	// ACMEContactEmail is the account contact address (optional).
+	ACMEContactEmail string
 }
 
 // WebServerConfig configures the nginx/caddy config generator and reload hook.
@@ -78,6 +92,12 @@ func Load() Config {
 		},
 		FilesRoot:           envStr("OPSBAY_FILES_ROOT", "/tmp/opsbay-data/files"),
 		FilesMaxUploadBytes: int64(envInt("OPSBAY_FILES_MAX_UPLOAD_MB", 64)) << 20,
+		Renewal: RenewalConfig{
+			Interval:         time.Duration(envInt("OPSBAY_RENEWAL_INTERVAL_MINUTES", 60)) * time.Minute,
+			WindowDays:       envInt("OPSBAY_RENEWAL_WINDOW_DAYS", 30),
+			ACMEDirectoryURL: envStr("OPSBAY_ACME_DIRECTORY_URL", ""),
+			ACMEContactEmail: envStr("OPSBAY_ACME_CONTACT_EMAIL", ""),
+		},
 	}
 	if cfg.MetricsInterval < time.Second {
 		cfg.MetricsInterval = time.Second

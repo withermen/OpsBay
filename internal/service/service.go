@@ -21,6 +21,7 @@ type Service struct {
 	tokens     *auth.TokenIssuer
 	now        func() time.Time
 	challenges *challengeStore
+	acme       ACMEConfig
 }
 
 // New builds a Service.

@@ -102,6 +102,27 @@ type CertificateRepository interface {
 	Count(ctx context.Context) (int, error)
 }
 
+// RenewalFilter narrows a certificate renewal-history query.
+type RenewalFilter struct {
+	// CertificateID restricts results to one certificate ("" = all).
+	CertificateID string
+	// Outcome restricts results to one outcome ("" = all).
+	Outcome string
+	// Limit caps the number of returned rows (default 50, max 500).
+	Limit int
+	// Offset skips the first N matching rows (newest first).
+	Offset int
+}
+
+// RenewalRepository persists certificate renewal history (append-only).
+type RenewalRepository interface {
+	Create(ctx context.Context, r *domain.RenewalRecord) error
+	// List returns records newest-first.
+	List(ctx context.Context, filter RenewalFilter) ([]domain.RenewalRecord, error)
+	// Count returns the number of records matching the filter predicates.
+	Count(ctx context.Context, filter RenewalFilter) (int, error)
+}
+
 // Store aggregates every repository used by the service layer.
 type Store interface {
 	Users() UserRepository
@@ -111,6 +132,7 @@ type Store interface {
 	Metrics() MetricsRepository
 	Certificates() CertificateRepository
 	APIKeys() APIKeyRepository
+	Renewals() RenewalRepository
 	// Ping verifies backend connectivity (used by readiness probes).
 	Ping(ctx context.Context) error
 	// Close releases backend resources.

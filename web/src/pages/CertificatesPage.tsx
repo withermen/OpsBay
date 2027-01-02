@@ -6,6 +6,9 @@ import type {
   CertificateStatus,
   CertificateSummary,
   Domain,
+  RenewalOutcome,
+  RenewalRecord,
+  RenewalTrigger,
 } from '../api/types';
 import { Badge, type BadgeTone } from '../components/Badge';
 import { Button, IconButton } from '../components/Button';
@@ -16,7 +19,7 @@ import { Modal } from '../components/Modal';
 import { Table, TBody, TableMessageRow, Td, Th, THead } from '../components/Table';
 import { useToast } from '../components/Toast';
 import { useI18n } from '../lib/i18n';
-import { formatDate } from '../lib/format';
+import { formatDate, formatDateTime } from '../lib/format';
 import { useAuth } from '../state/auth';
 
 type Filter = 'all' | CertificateStatus;
@@ -31,6 +34,30 @@ const FILTER_LABEL: Record<Filter, 'cert.filterAll' | 'cert.valid' | 'cert.expir
   expired: 'cert.expired',
   pending: 'cert.pending',
 };
+
+/** Static label keys for renewal outcomes (t() is typed to the key union). */
+const OUTCOME_LABEL: Record<RenewalOutcome, 'cert.renewals.outcome.success' | 'cert.renewals.outcome.failed' | 'cert.renewals.outcome.skipped'> = {
+  success: 'cert.renewals.outcome.success',
+  failed: 'cert.renewals.outcome.failed',
+  skipped: 'cert.renewals.outcome.skipped',
+};
+
+const TRIGGER_LABEL: Record<RenewalTrigger, 'cert.renewals.trigger.scheduler' | 'cert.renewals.trigger.manual' | 'cert.renewals.trigger.api'> = {
+  scheduler: 'cert.renewals.trigger.scheduler',
+  manual: 'cert.renewals.trigger.manual',
+  api: 'cert.renewals.trigger.api',
+};
+
+function outcomeToneOf(outcome: RenewalOutcome): BadgeTone {
+  switch (outcome) {
+    case 'success':
+      return 'success';
+    case 'failed':
+      return 'danger';
+    default:
+      return 'neutral';
+  }
+}
 
 function statusToneOf(status: CertificateStatus): BadgeTone {
   switch (status) {
@@ -84,6 +111,15 @@ export function CertificatesPage() {
   const [deleting, setDeleting] = useState(false);
   const [challenge, setChallenge] = useState<CertificateChallengeResponse | null>(null);
 
+  // Renewal history + sweep state
+  const RENEWAL_PAGE = 10;
+  const [renewals, setRenewals] = useState<RenewalRecord[]>([]);
+  const [renewalTotal, setRenewalTotal] = useState(0);
+  const [renewalOffset, setRenewalOffset] = useState(0);
+  const [renewalLoading, setRenewalLoading] = useState(true);
+  const [renewalError, setRenewalError] = useState<string | null>(null);
+  const [sweeping, setSweeping] = useState(false);
+
   const load = useCallback(
     async (signal?: AbortSignal) => {
       try {
@@ -104,11 +140,34 @@ export function CertificatesPage() {
     [filter, t],
   );
 
+  const loadRenewals = useCallback(
+    async (offset: number, signal?: AbortSignal) => {
+      try {
+        const res = await endpoints.renewals({ limit: RENEWAL_PAGE, offset }, signal);
+        setRenewals(res.items ?? []);
+        setRenewalTotal(res.total ?? 0);
+        setRenewalError(null);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setRenewalError(errorMessage(err, t('cert.renewals.loadFailed')));
+      } finally {
+        setRenewalLoading(false);
+      }
+    },
+    [t],
+  );
+
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadRenewals(renewalOffset, controller.signal);
+    return () => controller.abort();
+  }, [loadRenewals, renewalOffset]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -158,6 +217,35 @@ export function CertificatesPage() {
     }
   };
 
+  const onAutoRenew = async (cert: Certificate) => {
+    setBusyId(cert.id);
+    try {
+      const res = await endpoints.setAutoRenew(cert.id, { enabled: !cert.auto_renew });
+      setCerts((prev) => prev.map((c) => (c.id === cert.id ? res.certificate : c)));
+      toast.success(res.certificate.auto_renew ? t('cert.autoRenew.enabled') : t('cert.autoRenew.disabled'), cert.common_name);
+    } catch (err) {
+      toast.error(t('cert.autoRenew.failed'), errorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const onRunSweep = async () => {
+    setSweeping(true);
+    try {
+      const sum = await endpoints.runRenewals({});
+      toast.success(
+        t('cert.renewals.runSuccess', { renewed: sum.renewed, failed: sum.failed, skipped: sum.skipped }),
+      );
+      setRenewalOffset(0);
+      await Promise.all([load(), loadRenewals(0)]);
+    } catch (err) {
+      toast.error(t('cert.renewals.runFailed'), errorMessage(err));
+    } finally {
+      setSweeping(false);
+    }
+  };
+
   const confirmDelete = async () => {
     if (!pendingDelete) return;
     setDeleting(true);
@@ -194,6 +282,13 @@ export function CertificatesPage() {
           </Button>
           {canMutate ? (
             <>
+              <Button
+                icon={<Icon name="refresh" size={14} />}
+                onClick={() => void onRunSweep()}
+                loading={sweeping}
+              >
+                {t('cert.renewals.run')}
+              </Button>
               <Button icon={<Icon name="plus" size={15} />} onClick={() => setImportOpen(true)}>
                 {t('cert.import')}
               </Button>
@@ -290,6 +385,7 @@ export function CertificatesPage() {
                     canMutate={canMutate}
                     onToggle={() => setExpandedId((prev) => (prev === cert.id ? null : cert.id))}
                     onRenew={() => void onRenew(cert)}
+                    onAutoRenew={() => void onAutoRenew(cert)}
                     onChallenge={() => void onChallenge(cert)}
                     onDelete={() => setPendingDelete(cert)}
                   />
@@ -298,6 +394,114 @@ export function CertificatesPage() {
             </TBody>
           </Table>
         </div>
+      </section>
+
+      <section className="card" style={{ marginTop: 18 }}>
+        <div className="card__head">
+          <div>
+            <h2 className="card__title">{t('cert.renewals.title')}</h2>
+            <p className="card__hint">{t('cert.renewals.hint')}</p>
+          </div>
+          <div className="cert-toolbar__next">
+            <Button
+              icon={<Icon name="refresh" size={14} />}
+              onClick={() => void loadRenewals(renewalOffset)}
+              loading={renewalLoading}
+            >
+              {t('common.refresh')}
+            </Button>
+          </div>
+        </div>
+        <div className="card__body card__body--flush">
+          {renewalError ? (
+            <div className="alert" role="alert" style={{ margin: 14 }}>
+              <span className="alert__icon" aria-hidden="true">
+                <Icon name="alert" size={15} />
+              </span>
+              <span>{renewalError}</span>
+            </div>
+          ) : (
+            <Table caption={t('cert.renewals.title')}>
+              <THead>
+                <tr>
+                  <Th>{t('cert.renewals.col.when')}</Th>
+                  <Th>{t('cert.renewals.col.certificate')}</Th>
+                  <Th>{t('cert.renewals.col.source')}</Th>
+                  <Th>{t('cert.renewals.col.trigger')}</Th>
+                  <Th>{t('cert.renewals.col.outcome')}</Th>
+                  <Th className="cell-right">{t('cert.renewals.col.days')}</Th>
+                  <Th>{t('cert.renewals.col.message')}</Th>
+                </tr>
+              </THead>
+              <TBody>
+                {renewals.length === 0 ? (
+                  <TableMessageRow colSpan={7}>
+                    <EmptyState
+                      icon="refresh"
+                      title={renewalLoading ? t('cert.loading') : t('cert.renewals.empty')}
+                      description={t('cert.renewals.emptyHint')}
+                    />
+                  </TableMessageRow>
+                ) : (
+                  renewals.map((rec) => (
+                    <tr key={rec.id}>
+                      <Td>
+                        <span className="cell-muted">{formatDateTime(rec.created_at)}</span>
+                      </Td>
+                      <Td>
+                        <span className="table__name mono">{rec.common_name}</span>
+                      </Td>
+                      <Td>
+                        <Badge tone={rec.source === 'acme' ? 'info' : rec.source === 'self-signed' ? 'warning' : 'neutral'}>
+                          {rec.source}
+                        </Badge>
+                      </Td>
+                      <Td>
+                        <span className="cell-muted">{t(TRIGGER_LABEL[rec.trigger])}</span>
+                      </Td>
+                      <Td>
+                        <Badge tone={outcomeToneOf(rec.outcome)} dot>
+                          {t(OUTCOME_LABEL[rec.outcome])}
+                        </Badge>
+                      </Td>
+                      <Td className="cell-right">
+                        <span className="mono">{rec.days_added > 0 ? `+${rec.days_added}` : '—'}</span>
+                      </Td>
+                      <Td>
+                        <span className="cell-muted renewals-message">{rec.message || '—'}</span>
+                      </Td>
+                    </tr>
+                  ))
+                )}
+              </TBody>
+            </Table>
+          )}
+        </div>
+        {renewalTotal > RENEWAL_PAGE ? (
+          <div className="pager">
+            <span className="pager__info">
+              {t('cert.renewals.showing', {
+                from: renewalOffset + 1,
+                to: Math.min(renewalOffset + RENEWAL_PAGE, renewalTotal),
+                total: renewalTotal,
+              })}
+            </span>
+            <div className="pager__actions">
+              <Button
+                disabled={renewalOffset === 0 || renewalLoading}
+                onClick={() => setRenewalOffset((prev) => Math.max(0, prev - RENEWAL_PAGE))}
+              >
+                {t('cert.renewals.prev')}
+              </Button>
+              <Button
+                disabled={renewalOffset + RENEWAL_PAGE >= renewalTotal || renewalLoading}
+                onClick={() => setRenewalOffset((prev) => prev + RENEWAL_PAGE)}
+              >
+                {t('cert.renewals.next')}
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </section>
 
       <CertificateFormModal
@@ -387,6 +591,7 @@ interface RowsProps {
   canMutate: boolean;
   onToggle: () => void;
   onRenew: () => void;
+  onAutoRenew: () => void;
   onChallenge: () => void;
   onDelete: () => void;
 }
@@ -399,6 +604,7 @@ function CertificateRows({
   canMutate,
   onToggle,
   onRenew,
+  onAutoRenew,
   onChallenge,
   onDelete,
 }: RowsProps) {
@@ -450,6 +656,18 @@ function CertificateRows({
             <IconButton label={expanded ? t('cert.hideDetails') : t('cert.details')} onClick={onToggle}>
               <Icon name="info" size={15} />
             </IconButton>
+            {canMutate && cert.source !== 'imported' ? (
+              <button
+                type="button"
+                className={`autorenew-toggle${cert.auto_renew ? ' is-on' : ''}`}
+                onClick={onAutoRenew}
+                disabled={busy}
+                aria-pressed={cert.auto_renew}
+                title={t('cert.autoRenew.toggle', { name: cert.common_name })}
+              >
+                {cert.auto_renew ? t('cert.autoRenew.on') : t('cert.autoRenew.off')}
+              </button>
+            ) : null}
             {canMutate && cert.source === 'self-signed' ? (
               <IconButton label={`${t('cert.renew')} — ${cert.common_name}`} onClick={onRenew} disabled={busy}>
                 <Icon name="refresh" size={15} />

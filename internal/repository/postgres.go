@@ -51,8 +51,11 @@ func (s *PostgresStore) Certificates() CertificateRepository {
 	return &pgCertificates{s.pool}
 }
 func (s *PostgresStore) APIKeys() APIKeyRepository { return &pgAPIKeys{s.pool} }
-func (s *PostgresStore) Kind() string              { return "postgres" }
-func (s *PostgresStore) Close() error              { s.pool.Close(); return nil }
+func (s *PostgresStore) Renewals() RenewalRepository {
+	return &pgRenewals{s.pool}
+}
+func (s *PostgresStore) Kind() string { return "postgres" }
+func (s *PostgresStore) Close() error { s.pool.Close(); return nil }
 
 func (s *PostgresStore) Ping(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -571,5 +574,83 @@ func (r *pgCertificates) Delete(ctx context.Context, id string) error {
 func (r *pgCertificates) Count(ctx context.Context) (int, error) {
 	var n int
 	err := r.pool.QueryRow(ctx, `SELECT count(*) FROM certificates`).Scan(&n)
+	return n, mapPGError(err)
+}
+
+// ---- certificate renewals ----
+
+type pgRenewals struct{ pool *pgxpool.Pool }
+
+const renewalColumns = `id, certificate_id, common_name, source, trigger, outcome, message,
+	not_before, not_after, days_added, actor, created_at`
+
+func scanRenewal(row pgx.Row) (*domain.RenewalRecord, error) {
+	var r domain.RenewalRecord
+	err := row.Scan(&r.ID, &r.CertificateID, &r.CommonName, &r.Source, &r.Trigger, &r.Outcome,
+		&r.Message, &r.NotBefore, &r.NotAfter, &r.DaysAdded, &r.Actor, &r.CreatedAt)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	return &r, nil
+}
+
+func (r *pgRenewals) Create(ctx context.Context, rec *domain.RenewalRecord) error {
+	const q = `INSERT INTO certificate_renewals (` + renewalColumns + `)
+	           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`
+	_, err := r.pool.Exec(ctx, q, rec.ID, rec.CertificateID, rec.CommonName, rec.Source, rec.Trigger,
+		rec.Outcome, rec.Message, rec.NotBefore, rec.NotAfter, rec.DaysAdded, rec.Actor, rec.CreatedAt)
+	return mapPGError(err)
+}
+
+func renewalWhere(f RenewalFilter) (string, []any) {
+	where := " WHERE 1=1"
+	args := make([]any, 0, 3)
+	if f.CertificateID != "" {
+		args = append(args, f.CertificateID)
+		where += fmt.Sprintf(" AND certificate_id=$%d", len(args))
+	}
+	if f.Outcome != "" {
+		args = append(args, f.Outcome)
+		where += fmt.Sprintf(" AND outcome=$%d", len(args))
+	}
+	return where, args
+}
+
+func (r *pgRenewals) List(ctx context.Context, f RenewalFilter) ([]domain.RenewalRecord, error) {
+	where, args := renewalWhere(f)
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	offset := f.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	args = append(args, limit, offset)
+	q := `SELECT ` + renewalColumns + ` FROM certificate_renewals` + where +
+		fmt.Sprintf(" ORDER BY created_at DESC, id DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args))
+	rows, err := r.pool.Query(ctx, q, args...)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+	out := make([]domain.RenewalRecord, 0, limit)
+	for rows.Next() {
+		rec, err := scanRenewal(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *rec)
+	}
+	return out, mapPGError(rows.Err())
+}
+
+func (r *pgRenewals) Count(ctx context.Context, f RenewalFilter) (int, error) {
+	where, args := renewalWhere(f)
+	var n int
+	err := r.pool.QueryRow(ctx, `SELECT count(*) FROM certificate_renewals`+where, args...).Scan(&n)
 	return n, mapPGError(err)
 }

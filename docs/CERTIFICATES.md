@@ -274,3 +274,27 @@ Every mutation writes an audit event (see `GET /api/v1/audit`):
 | `certificate.challenge` | `POST /api/v1/certificates/{id}/challenge` |
 
 The `target` of each event is the certificate's `common_name`.
+
+## Auto-renewal
+
+Certificates can be renewed automatically. A background scheduler sweeps the
+table every `OPSBAY_RENEWAL_INTERVAL_MINUTES` (default 60, `0` disables it) and
+renews any certificate that is **due**: `auto_renew = true`, a renewable
+`source` (`self-signed` or `acme`) and `days_left <= window` (default 30 days,
+`OPSBAY_RENEWAL_WINDOW_DAYS`). `imported` certificates are never auto-renewed —
+they are recorded as `skipped`.
+
+Every attempt is written to the `certificate_renewals` history table
+(`migrations/0005_certificate_renewals.up.sql`) and exposed through:
+
+- `GET /api/v1/certificates/renewals` — the renewal history,
+- `POST /api/v1/certificates/renewals/run` — run a sweep now,
+- `POST /api/v1/certificates/{id}/auto-renew` — toggle `auto_renew`.
+
+`POST /api/v1/certificates/{id}/renew` also renews `acme` certificates when an
+ACME directory is configured (`OPSBAY_ACME_DIRECTORY_URL`); otherwise it still
+returns 409 `acme_not_configured`.
+
+See [`ACME_RENEWALS.md`](ACME_RENEWALS.md) for the full policy, the scheduler
+behaviour, the RFC 8555 ACME client, the API contract and the `RenewalRecord`
+object. Each sweep writes a `certificate.renewal_run` audit event.

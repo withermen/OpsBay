@@ -78,7 +78,7 @@ func (s *Server) handleIssueSelfSigned(w http.ResponseWriter, r *http.Request) {
 // handleRenewCertificate serves POST /api/v1/certificates/{id}/renew.
 func (s *Server) handleRenewCertificate(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r.Context())
-	c, err := s.svc.RenewCertificate(r.Context(), r.PathValue("id"), u.Username, clientIP(r))
+	c, err := s.svc.RenewCertificateWithHooks(r.Context(), r.PathValue("id"), u.Username, clientIP(r), s.renewalHooks())
 	if err != nil {
 		writeCertificateError(w, err)
 		return
@@ -131,6 +131,11 @@ func (s *Server) handleACMEChallenge(w http.ResponseWriter, r *http.Request) {
 // writeCertificateError maps certificate-specific errors onto HTTP responses.
 func writeCertificateError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, service.ErrRenewalFailed):
+		writeError(w, http.StatusBadGateway, "renewal_failed", err.Error())
+	case errors.Is(err, service.ErrCertificateNotRenewable):
+		writeError(w, http.StatusBadRequest, "not_renewable",
+			"this certificate source cannot be renewed automatically")
 	case errors.Is(err, service.ErrUnprocessableCertificate):
 		writeError(w, http.StatusUnprocessableEntity, "unprocessable_certificate", err.Error())
 	case errors.Is(err, service.ErrRenewUnsupported):

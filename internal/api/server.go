@@ -117,8 +117,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/certificates/summary", s.requireAuth(s.handleCertificateSummary))
 	mux.HandleFunc("POST /api/v1/certificates", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleImportCertificate))
 	mux.HandleFunc("POST /api/v1/certificates/self-signed", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleIssueSelfSigned))
+	// Certificate auto-renewal (scheduler history + manual sweep + toggle)
+	mux.HandleFunc("GET /api/v1/certificates/renewals", s.requireAuth(s.handleListRenewals))
+	mux.HandleFunc("POST /api/v1/certificates/renewals/run", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleRunRenewals))
 	mux.HandleFunc("GET /api/v1/certificates/{id}", s.requireAuth(s.handleGetCertificate))
 	mux.HandleFunc("POST /api/v1/certificates/{id}/renew", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleRenewCertificate))
+	mux.HandleFunc("POST /api/v1/certificates/{id}/auto-renew", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleSetAutoRenew))
 	mux.HandleFunc("POST /api/v1/certificates/{id}/challenge", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleCreateChallenge))
 	mux.HandleFunc("DELETE /api/v1/certificates/{id}", s.requireRole(domain.RoleAdmin, domain.RoleOperator)(s.handleDeleteCertificate))
 

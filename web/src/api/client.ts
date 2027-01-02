@@ -4,6 +4,7 @@ import type {
   ApiKeyCreateResponse,
   ApiKeyListResponse,
   AuditListResponse,
+  AutoRenewPayload,
   CertificateChallengeResponse,
   CertificateIssueResponse,
   CertificateResponse,
@@ -33,6 +34,8 @@ import type {
   OkResponse,
   Overview,
   ProcessListResponse,
+  RenewalListResponse,
+  RenewalRunResponse,
   SelfSignedPayload,
   TotpEnableResponse,
   TotpSetupResponse,
@@ -372,6 +375,28 @@ export const endpoints = {
     }),
   deleteCertificate: (id: string) =>
     request<OkResponse>(`${API_PREFIX}/certificates/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  /** Renewal audit trail, newest first. `certificate_id` narrows it to one cert. */
+  renewals: (params: { certificate_id?: string; limit?: number; offset?: number } = {}, signal?: AbortSignal) =>
+    request<RenewalListResponse>(`${API_PREFIX}/certificates/renewals`, {
+      query: {
+        certificate_id: params.certificate_id || undefined,
+        limit: params.limit,
+        offset: params.offset,
+      },
+      signal,
+    }),
+  /** Trigger one renewal sweep. `window_days` is omitted when undefined so the server default applies. */
+  runRenewals: (payload: { window_days?: number }) =>
+    request<RenewalRunResponse>(`${API_PREFIX}/certificates/renewals/run`, {
+      method: 'POST',
+      body: payload,
+    }),
+  setAutoRenew: (id: string, payload: AutoRenewPayload) =>
+    request<CertificateResponse>(`${API_PREFIX}/certificates/${encodeURIComponent(id)}/auto-renew`, {
+      method: 'POST',
+      body: payload,
+    }),
 
   /* ---------------------------------------------------------------- */
   /* File manager                                                      */

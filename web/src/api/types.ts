@@ -273,6 +273,52 @@ export interface SelfSignedPayload {
 }
 
 /* ------------------------------------------------------------------ */
+/* Certificate auto-renewal                                            */
+/* ------------------------------------------------------------------ */
+
+export type RenewalOutcome = 'success' | 'failed' | 'skipped';
+export type RenewalTrigger = 'scheduler' | 'manual' | 'api';
+
+/** One entry of the renewal audit trail (`GET /certificates/renewals`). */
+export interface RenewalRecord {
+  id: string;
+  certificate_id: string;
+  common_name: string;
+  source: CertificateSource;
+  trigger: RenewalTrigger;
+  outcome: RenewalOutcome;
+  message: string;
+  not_before: string;
+  not_after: string;
+  days_added: number;
+  actor: string;
+  created_at: string;
+}
+
+export interface RenewalListResponse {
+  items: RenewalRecord[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+/** `POST /certificates/renewals/run` — summary of one renewal sweep. */
+export interface RenewalRunResponse {
+  ran_at: string;
+  window_days: number;
+  scanned: number;
+  renewed: number;
+  failed: number;
+  skipped: number;
+  items: RenewalRecord[];
+}
+
+/** `POST /certificates/{id}/auto-renew` body. */
+export interface AutoRenewPayload {
+  enabled: boolean;
+}
+
+/* ------------------------------------------------------------------ */
 /* File manager                                                        */
 /* ------------------------------------------------------------------ */
 

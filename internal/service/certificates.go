@@ -90,6 +90,13 @@ func (c *challengeStore) count() int {
 	return n
 }
 
+// deleteToken removes one outstanding challenge token.
+func (c *challengeStore) deleteToken(token string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.items, token)
+}
+
 // deleteByCertificate removes every outstanding challenge for a certificate.
 func (c *challengeStore) deleteByCertificate(id string) {
 	c.mu.Lock()
@@ -316,54 +323,27 @@ func (s *Service) IssueSelfSigned(ctx context.Context, in SelfSignedInput, actor
 	return c, nil
 }
 
-// RenewCertificate re-issues a self-signed certificate with a fresh key and
-// the same subject/SANs. Imported and ACME certificates cannot be renewed here.
-func (s *Service) RenewCertificate(ctx context.Context, id, actor, ip string) (*domain.Certificate, error) {
-	c, err := s.store.Certificates().GetByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	switch c.Source {
-	case domain.CertSourceSelfSigned:
-		// ok
-	case domain.CertSourceACME:
-		return nil, fmt.Errorf("%w: %w", domain.ErrConflict, ErrACMENotConfigured)
-	default:
-		return nil, fmt.Errorf("%w: %w", domain.ErrConflict, ErrRenewUnsupported)
-	}
+// RenewCertificate re-issues a certificate. Self-signed certificates are
+// re-issued locally; ACME certificates are renewed through the configured ACME
+// directory. Imported certificates cannot be renewed. See renewals.go.
+//
+// (The implementation lives in renewals.go alongside the renewal scheduler.)
 
-	days := int(c.NotAfter.Sub(c.NotBefore).Hours() / 24)
-	if days <= 0 {
-		days = 365
-	}
-	issued, err := certs.IssueSelfSigned(certs.IssueOptions{
-		CommonName:   c.CommonName,
-		SANs:         c.SANs,
-		Days:         days,
-		Organization: "OpsBay Self-Signed",
-		Now:          s.now(),
+// RegisterACMEChallenge publishes an ACME HTTP-01 key authorization so the
+// public responder endpoint can serve it. It returns the token, which the
+// caller must pass to ReleaseACMEChallenge once the order settles.
+func (s *Service) RegisterACMEChallenge(token, keyAuth, domainName string) {
+	s.challenges.put(Challenge{
+		Token:            token,
+		KeyAuthorization: keyAuth,
+		Domain:           domainName,
+		ExpiresAt:        s.now().UTC().Add(ChallengeTTL),
 	})
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnprocessableCertificate, err)
-	}
+}
 
-	now := s.now().UTC()
-	c.CertPEM = issued.CertPEM
-	c.KeyPEM = issued.KeyPEM
-	c.Serial = issued.Info.Serial
-	c.KeyType = issued.Info.KeyType
-	c.Fingerprint = issued.Info.Fingerprint
-	c.Issuer = issued.Info.Issuer
-	c.NotBefore = issued.Info.NotBefore
-	c.NotAfter = issued.Info.NotAfter
-	c.Status = domain.CertStatusValid
-	c.UpdatedAt = now
-	c.Refresh(now)
-	if err := s.store.Certificates().Update(ctx, c); err != nil {
-		return nil, err
-	}
-	s.RecordAudit(ctx, actor, "certificate.renew", c.CommonName, ip)
-	return c, nil
+// ReleaseACMEChallenge removes a temporarily published HTTP-01 token.
+func (s *Service) ReleaseACMEChallenge(token string) {
+	s.challenges.deleteToken(token)
 }
 
 // DeleteCertificate removes a certificate and any outstanding challenges.
